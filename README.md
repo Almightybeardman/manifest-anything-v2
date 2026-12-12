@@ -1,0 +1,44 @@
+# Manifest Anything
+
+A personal manifestation practice app for iPhone and Windows. One codebase, installable on both, works offline.
+
+## What is inside
+
+| Screen | What it does |
+| --- | --- |
+| Today | Greeting, streak, daily affirmation, focus intention, morning and evening practice checklists |
+| Affirm | Affirmation library by life area, favourites, full-screen breathing practice with optional voice |
+| Audio | Track builder: solfeggio tone (174 to 963 Hz, 432 Hz or custom), binaural beat, noise bed, and your own recorded voice from clear down to subliminal level. Plays with the screen locked and can be saved as a WAV file |
+| Vision | Vision board with images and words, plus a full-screen focus slideshow |
+| Intentions | Goals written with WOOP: wish, outcome, obstacle, if-then plan |
+| Visualise | Guided, narrated sessions: breathing, WOOP, process rehearsal, living in the end, best possible self |
+| Journal | Gratitude, scripting, best possible self, 3-6-9 writing, evidence and wins |
+| Habits | Daily habit tracker with cues, streaks and a 66-day progress bar |
+| Insights | Streaks, heatmap and practice totals |
+| Research | Plain-language summary of the evidence behind every feature |
+| Settings | Sync, calendar reminders, backup and restore |
+
+## Install
+
+Open the app's web address, then:
+
+- **iPhone**: use Safari, tap Share, then **Add to Home Screen**.
+- **Windows**: use Edge or Chrome, click the install icon in the address bar, or menu → Apps → **Install this site as an app**.
+
+## Sync between devices
+
+Data is stored on each device. Optional sync uses a private GitHub repository that only you can read.
+
+1. Create a fine-grained personal access token at <https://github.com/settings/personal-access-tokens/new>. Under Repository access choose **Only select repositories** and pick your private data repository. Under Permissions → Repository permissions set **Contents** to **Read and write**.
+2. In the app open Settings → Sync, enter the data repository (`owner/name`) and the token, and press **Turn on sync**.
+3. Repeat step 2 on each device with the same values.
+
+The app syncs when it opens, when you return to it, and shortly after changes.
+
+## Tech
+
+No build step and no dependencies: plain HTML, CSS and JavaScript modules, IndexedDB for storage, a service worker for offline use, Web Audio for rendering tracks. Any static host works. `.github/workflows/pages.yml` deploys to GitHub Pages.
+
+Run locally with `python3 -m http.server` in this folder and open <http://localhost:8000>.
+
+This app supports personal growth. It is not medical or mental health treatment.

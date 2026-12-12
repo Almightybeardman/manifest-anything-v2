@@ -1,0 +1,82 @@
+import { h, toast, confirmBox, pageHeader, fmtDate } from '../ui.js';
+import { db } from '../db.js';
+import { getSyncConfig, setSyncConfig, syncNow, testSync, syncState } from '../sync.js';
+import { refresh } from '../app.js';
+
+const toDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+
+async function exportBackup() {
+  const out = { app: 'manifest-anything', version: 1, exported: new Date().toISOString(), name: await db.kv.get('name', ''), records: await db.all(), blobs: {} };
+  for (const k of await db.blob.keys()) out.blobs[k] = await toDataUrl(await db.blob.get(k));
+  const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(out)], { type: 'application/json' })), download: `manifest-backup-${new Date().toISOString().slice(0, 10)}.json` });
+  document.body.append(a); a.click(); a.remove();
+}
+async function importBackup(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== 'manifest-anything') throw new Error('Not a Manifest Anything backup');
+    for (const r of data.records) { const cur = await db.get(r.id); if (!cur || (r.updated || 0) > (cur.updated || 0)) await db.putRaw(r); }
+    for (const [k, url] of Object.entries(data.blobs || {})) await db.blob.put(k, await (await fetch(url)).blob());
+    if (data.name && !(await db.kv.get('name'))) await db.kv.set('name', data.name);
+    db.dirty++; toast('Backup restored'); refresh();
+  } catch (e) { toast('Import failed: ' + e.message); }
+}
+
+function reminderIcs(morning, evening) {
+  const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+  const ev = (time, title, desc, id) => { const [hh, mm] = time.split(':'); const d = new Date(); const z = n => String(n).padStart(2, '0'); const dt = `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}T${hh}${mm}00`;
+    return ['BEGIN:VEVENT', `UID:${id}@manifest-anything`, `DTSTAMP:${stamp}`, `DTSTART:${dt}`, 'DURATION:PT10M', 'RRULE:FREQ=DAILY', `SUMMARY:${title}`, `DESCRIPTION:${desc}`, 'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${title}`, 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT']; };
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Manifest Anything//EN', ...ev(morning, '☀️ Morning manifestation practice', 'Affirmations\\, visualisation\\, vision board. Open Manifest Anything.', 'morning'), ...ev(evening, '🌙 Evening manifestation practice', 'Gratitude\\, scripting\\, log a win. Open Manifest Anything.', 'evening'), 'END:VCALENDAR'];
+  const a = h('a', { href: URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/calendar' })), download: 'manifest-reminders.ics' });
+  document.body.append(a); a.click(); a.remove();
+}
+
+export async function render(root) {
+  const name = await db.kv.get('name', '');
+  const sync = (await getSyncConfig()) || { repo: '', token: '' };
+  const est = await navigator.storage?.estimate?.().catch(() => null);
+  const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const repoIn = h('input', { type: 'text', placeholder: 'yourname/manifest-anything-data', value: sync.repo, autocapitalize: 'off', autocomplete: 'off', spellcheck: false });
+  const tokIn = h('input', { type: 'text', placeholder: 'github_pat_…', value: sync.token, autocapitalize: 'off', autocomplete: 'off', spellcheck: false, style: { WebkitTextSecurity: 'disc' } });
+  const syncMsg = h('p.small', sync.token ? (syncState.error ? '⚠️ ' + syncState.error : syncState.last ? '✓ Last synced ' + new Date(syncState.last).toLocaleString() : 'Not synced yet') : 'Sync is off. Your data lives only on this device.');
+  const mIn = h('input', { type: 'time', value: '07:30' }), eIn = h('input', { type: 'time', value: '21:00' });
+  const filePick = h('input', { type: 'file', accept: 'application/json,.json', style: { display: 'none' }, onchange: e => e.target.files[0] && importBackup(e.target.files[0]) });
+
+  root.append(filePick,
+    pageHeader('Settings'),
+    h('div.card', h('h2', 'Your name'), h('input', { type: 'text', value: name, placeholder: 'Used in your greeting', onchange: async e => { await db.kv.set('name', e.target.value.trim()); db.dirty++; toast('Saved'); } })),
+
+    h('div.card', h('h2', '🔄 Sync between devices'),
+      h('p.small', 'Keeps your iPhone and PC in step through a private GitHub repository that only you can open. Enter the same two values on every device.'),
+      h('label.field', h('span.lbl', 'Data repository'), repoIn),
+      h('label.field', h('span.lbl', 'Access token'), h('span.hint', 'A fine-grained token limited to that one repository, with Contents set to Read and write.'), tokIn),
+      h('div.row',
+        h('button.btn.primary', { onclick: async e => {
+          const cfg = { repo: repoIn.value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, ''), token: tokIn.value.trim() };
+          if (!cfg.repo.includes('/') || !cfg.token) return toast('Enter both the repository and the token');
+          e.target.disabled = true; syncMsg.textContent = 'Connecting…';
+          try { await testSync(cfg); await setSyncConfig(cfg); await syncNow(); toast('Synced ✓'); refresh(); }
+          catch (err) { syncMsg.textContent = '⚠️ ' + err.message; e.target.disabled = false; }
+        } }, sync.token ? 'Save & sync now' : 'Turn on sync'),
+        sync.token ? h('button.btn', { onclick: async () => { await setSyncConfig(null); toast('Sync turned off on this device'); refresh(); } }, 'Turn off') : null),
+      syncMsg),
+
+    h('div.card', h('h2', '⏰ Daily reminders'),
+      h('p.small', 'Adds two repeating events with alerts to your calendar. It works on iPhone and Windows and does not need the app open.'),
+      h('div.row', h('label.grow', h('span.small', 'Morning'), mIn), h('label.grow', h('span.small', 'Evening'), eIn)),
+      h('button.btn', { style: { marginTop: '10px' }, onclick: () => reminderIcs(mIn.value || '07:30', eIn.value || '21:00') }, '📅 Add to calendar')),
+
+    h('div.card', h('h2', '📲 Install'),
+      standalone ? h('p', '✓ Installed and running as an app.') : h('div', h('p', h('b', 'iPhone: '), 'open this page in Safari, tap Share, then "Add to Home Screen".'), h('p', h('b', 'Windows: '), 'open this page in Edge or Chrome, then click the install icon in the address bar (or menu → Apps → Install).')),
+      h('p.small', 'Once installed it works offline.')),
+
+    h('div.card', h('h2', '💾 Backup'),
+      h('p.small', `Everything is stored on this device${est?.usage ? ` (${(est.usage / 1048576).toFixed(1)} MB used)` : ''}${persisted ? ', protected from automatic clean-up' : ''}. A backup file includes your images and recordings.`),
+      h('div.row', h('button.btn', { onclick: exportBackup }, '⬇ Export backup'), h('button.btn', { onclick: () => filePick.click() }, '⬆ Import backup'))),
+
+    h('div.card', h('h2', 'Danger zone'),
+      h('button.btn.danger', { onclick: async () => { if (await confirmBox('Erase everything on this device? Synced data in your repository is not touched.', 'Erase')) { await db.clearAll(); location.hash = '#/today'; location.reload(); } } }, 'Erase all data on this device')),
+    h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything · v1.0'),
+  );
+}

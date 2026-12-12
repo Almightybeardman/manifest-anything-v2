@@ -1,0 +1,57 @@
+import { h, pick } from '../ui.js';
+import { db, activityDays, streakFrom, todayKey } from '../db.js';
+import { DEFAULT_RITUAL, QUOTES, areaOf } from '../data.js';
+
+function dayIndex() { const d = new Date(); return Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5); }
+
+export async function render(root) {
+  const [name, affs, intentions, days, habits] = await Promise.all([
+    db.kv.get('name', ''), db.all('affirmation'), db.all('intention'), activityDays(), db.all('habit'),
+  ]);
+  const hr = new Date().getHours();
+  const greet = hr < 5 ? 'Still up' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+  const counts = days[todayKey()] || {};
+  const streak = streakFrom(days);
+  const favs = affs.filter(a => a.fav);
+  const pool = favs.length ? favs : affs;
+  const aff = pool.length ? pool[dayIndex() % pool.length] : null;
+  const active = intentions.filter(i => i.status !== 'done');
+  const focus = active.find(i => i.focus) || active[0];
+
+  const ritual = (title, items) => {
+    const done = items.filter(i => counts[i.id]).length;
+    return h('div.card', h('div.row.between', h('h2', title), h('span.tag' + (done === items.length ? '.ok' : ''), `${done}/${items.length}`)),
+      items.map(i => h('a.ritual', { href: i.route },
+        h('span.check' + (counts[i.id] ? '.done' : ''), '✓'),
+        h('span.grow', i.label), h('span.small', `${i.mins} min`))));
+  };
+
+  const today = todayKey();
+  const habitsDone = habits.filter(hb => hb.log?.[today]).length;
+
+  root.append(
+    h('div.hero',
+      h('div.row.between', h('div', h('div.small', new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })), h('h1', `${greet}${name ? ', ' + name : ''}`)),
+        h('span.streak', '🔥 ', `${streak} day${streak === 1 ? '' : 's'}`)),
+      aff ? h('p.aff.serif', '“' + aff.text + '”') : h('p.aff.serif', pick(QUOTES)),
+      h('div.row', h('a.btn.primary', { href: '#/affirm/practice' }, '▶ Practise affirmations'), h('a.btn', { href: '#/audio' }, '🎧 Play audio'))),
+
+    focus
+      ? h('div.card.gold', h('div.small', 'Focus intention'), h('h2', `${areaOf(focus.area).icon} ${focus.title}`),
+        focus.plan && h('p', h('b', 'Plan: '), focus.plan),
+        focus.next && h('p', h('b', 'Next action: '), focus.next),
+        h('div.row', h('a.btn.sm', { href: '#/intentions' }, 'Open intentions'), h('a.btn.sm', { href: '#/visualize' }, 'Visualise it')))
+      : h('div.card.gold', h('h2', 'Start with one clear intention'), h('p.sub', 'Name what you want, why you want it, the obstacle inside you, and your if-then plan. Everything else in the app builds on it.'),
+        h('a.btn.primary', { href: '#/intentions/new' }, '＋ Set my first intention')),
+
+    h('div.grid.two', ritual(hr < 15 ? '☀️ Morning practice' : '☀️ Morning practice', DEFAULT_RITUAL.morning), ritual('🌙 Evening practice', DEFAULT_RITUAL.evening)),
+
+    habits.length ? h('a.card', { href: '#/habits', style: { display: 'block', textDecoration: 'none', color: 'inherit' } },
+      h('div.row.between', h('h2', '✅ Habits today'), h('span.tag', `${habitsDone}/${habits.length}`)),
+      h('div.progress', h('i', { style: { width: (habits.length ? habitsDone / habits.length * 100 : 0) + '%' } }))) : null,
+
+    h('div.tiles',
+      [['#/vision', '🖼️', 'Vision board', 'See it daily'], ['#/visualize', '👁️', 'Visualise', 'Guided sessions'], ['#/journal', '📓', 'Journal', 'Gratitude & scripting'], ['#/habits', '✅', 'Habits', 'Aligned action'], ['#/insights', '📈', 'Insights', 'Your consistency'], ['#/research', '🔬', 'Research', 'What works & why']]
+        .map(([href, ic, t, s]) => h('a.tile', { href }, h('div.ic', ic), h('b', t), h('span', s)))),
+  );
+}
