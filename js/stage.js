@@ -1,5 +1,6 @@
 // Fullscreen "stage" used by practice, guided sessions and the vision slideshow.
 import { h } from './ui.js';
+import { db } from './db.js';
 
 let wakeLock = null;
 async function keepAwake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { } }
@@ -22,18 +23,76 @@ export function openStage({ onClose } = {}) {
   return { el, close, get closed() { return closed; } };
 }
 
-// ---- Text to speech (device voices, works offline on iOS and Windows) ----
+// ---- Text to speech ----
+// Uses the voices built into the device. Quality varies a lot between voices, so we rank
+// them and default to the most natural one available (neural "Natural" voices in Edge,
+// Premium/Enhanced voices on iPhone), and let the person override it in Settings.
 export const canSpeak = () => 'speechSynthesis' in window;
-export function speak(text, { rate = 0.9, pitch = 1, voiceName } = {}) {
-  if (!canSpeak()) return Promise.resolve();
-  return new Promise(res => {
-    const u = new SpeechSynthesisUtterance(text);
-    u.rate = rate; u.pitch = pitch;
-    const v = speechSynthesis.getVoices().find(v => v.name === voiceName);
-    if (v) u.voice = v;
-    u.onend = u.onerror = () => res();
-    speechSynthesis.speak(u);
-  });
+const NOVELTY = /albert|bad news|bahh|bells|boing|bubbles|cellos|jester|organ|superstar|trinoids|whisper|wobble|zarvox|good news|grandma|grandpa|eddy|flo\b|reed|rocko|sandy|shelley|fred|junior|kathy|ralph/i;
+const WARM = /\b(ava|zoe|evan|nathan|joelle|noelle|samantha|allison|susan|tom|aria|jenny|emma|andrew|brian|sonia|libby|michelle|karen|daniel|moira|serena)\b/i;
+
+export function voiceQuality(v) {
+  const n = v.name;
+  if (/natural|neural/i.test(n)) return 'Natural';
+  if (/premium/i.test(n)) return 'Premium';
+  if (/enhanced/i.test(n)) return 'Enhanced';
+  if (/siri/i.test(n)) return 'Siri';
+  if (/^google/i.test(n)) return 'Good';
+  return NOVELTY.test(n) ? 'Novelty' : 'Basic';
 }
-export function stopSpeaking() { try { speechSynthesis?.cancel(); } catch { } }
-export function voices() { return canSpeak() ? speechSynthesis.getVoices().filter(v => v.lang.startsWith('en') || v.lang.startsWith(navigator.language.slice(0, 2))) : []; }
+function score(v) {
+  const q = { Natural: 100, Premium: 90, Siri: 80, Enhanced: 70, Good: 45, Basic: 10, Novelty: -100 }[voiceQuality(v)];
+  const lang = v.lang.replace('_', '-'), mine = navigator.language || 'en-US';
+  return q + (lang === mine ? 25 : lang.slice(0, 2) === mine.slice(0, 2) ? 12 : -200) + (WARM.test(v.name) ? 8 : 0) + (/multilingual/i.test(v.name) ? -3 : 0) + (/compact/i.test(v.name) ? -20 : 0);
+}
+
+let voicesPromise;
+export function loadVoices() {
+  if (!canSpeak()) return Promise.resolve([]);
+  voicesPromise ||= new Promise(res => {
+    const got = () => speechSynthesis.getVoices();
+    if (got().length) return res(got());
+    speechSynthesis.addEventListener('voiceschanged', () => res(got()), { once: true });
+    setTimeout(() => res(got()), 1500); // some browsers never fire the event
+  });
+  return voicesPromise.then(() => speechSynthesis.getVoices());
+}
+// Voices in the person's language, best first
+export async function rankedVoices() {
+  const all = await loadVoices();
+  return all.filter(v => score(v) > -150 && voiceQuality(v) !== 'Novelty').sort((a, b) => score(b) - score(a));
+}
+
+const DEFAULT_VOICE = { name: '', rate: 0.9, pitch: 1 };
+let voicePrefs = null;
+export async function getVoicePrefs() { voicePrefs ||= { ...DEFAULT_VOICE, ...(await db.kv.get('voicePrefs', {})) }; return voicePrefs; }
+export async function setVoicePrefs(p) { voicePrefs = { ...DEFAULT_VOICE, ...p }; await db.kv.set('voicePrefs', voicePrefs); }
+
+let speakGen = 0;
+// Speaks sentence by sentence with a short breath between, which sounds far less robotic
+// than one long utterance (and avoids Chrome cutting off long passages).
+export async function speak(text, { slow = false } = {}) {
+  if (!canSpeak() || !text) return;
+  const gen = ++speakGen;
+  const prefs = await getVoicePrefs();
+  const list = await rankedVoices();
+  const voice = list.find(v => v.name === prefs.name) || list[0];
+  if (gen !== speakGen) return;
+  const natural = voice && ['Natural', 'Premium', 'Siri', 'Enhanced'].includes(voiceQuality(voice));
+  const parts = text.replace(/[“”"]/g, '').match(/[^.!?…]+[.!?…]*\s*/g)?.map(x => x.trim()).filter(Boolean) || [text];
+  for (const part of parts) {
+    if (gen !== speakGen) return;
+    await new Promise(res => {
+      const u = new SpeechSynthesisUtterance(part);
+      if (voice) { u.voice = voice; u.lang = voice.lang; }
+      u.rate = prefs.rate * (slow ? 0.93 : 1);
+      u.pitch = prefs.pitch;
+      u.onend = u.onerror = () => res();
+      setTimeout(res, 4000 + part.length * 150); // safety net if the device never reports the end
+      speechSynthesis.speak(u);
+    });
+    if (gen !== speakGen) return;
+    await new Promise(r => setTimeout(r, slow ? 650 : 350));
+  }
+}
+export function stopSpeaking() { speakGen++; try { speechSynthesis?.cancel(); } catch { } }

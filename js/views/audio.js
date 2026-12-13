@@ -4,6 +4,7 @@ import { SOLFEGGIO, BINAURAL, BEDS, VOICE_LEVELS, DEFAULT_CONFIG, renderTrack, s
 import { refresh } from '../app.js';
 
 // Player state lives at module level so audio keeps playing while you use other screens.
+window.manifestAudioPlaying = () => !!(player.audio && !player.audio.paused && player.endAt !== -1 && player.url);
 const player = { audio: null, url: null, blob: null, endAt: 0, timer: null, key: '', logged: false };
 
 function stop() {

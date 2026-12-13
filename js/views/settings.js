@@ -2,6 +2,7 @@ import { h, toast, confirmBox, pageHeader, fmtDate } from '../ui.js';
 import { db } from '../db.js';
 import { getSyncConfig, setSyncConfig, syncNow, testSync, syncState } from '../sync.js';
 import { refresh } from '../app.js';
+import { canSpeak, rankedVoices, voiceQuality, getVoicePrefs, setVoicePrefs, speak, stopSpeaking } from '../stage.js';
 
 const toDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 
@@ -43,9 +44,39 @@ export async function render(root) {
   const mIn = h('input', { type: 'time', value: '07:30' }), eIn = h('input', { type: 'time', value: '21:00' });
   const filePick = h('input', { type: 'file', accept: 'application/json,.json', style: { display: 'none' }, onchange: e => e.target.files[0] && importBackup(e.target.files[0]) });
 
+  // --- Voice ---
+  let voiceCard = null;
+  if (canSpeak()) {
+    const prefs = { ...(await getVoicePrefs()) };
+    const list = await rankedVoices();
+    const best = list[0];
+    const hasNatural = best && ['Natural', 'Premium', 'Siri', 'Enhanced'].includes(voiceQuality(best));
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isEdge = /Edg\//.test(navigator.userAgent);
+    const save = () => setVoicePrefs(prefs);
+    const preview = () => { stopSpeaking(); speak('I am becoming the person who makes this happen. I trust the process, and I do my part every day.'); };
+    const rateOut = h('b', prefs.rate.toFixed(2) + '×'), pitchOut = h('b', prefs.pitch.toFixed(2));
+    voiceCard = h('div.card', h('h2', '🗣 Voice'),
+      h('p.small', 'Used when affirmations are read aloud and for guided visualisations. Voices come from this device, so each device has its own setting.'),
+      h('label.field', h('span.lbl', 'Voice'),
+        h('select', { onchange: async e => { prefs.name = e.target.value; await save(); preview(); } },
+          h('option', { value: '', selected: !prefs.name }, best ? `Best available (${best.name})` : 'Device default'),
+          list.map(v => h('option', { value: v.name, selected: prefs.name === v.name }, `${v.name} · ${voiceQuality(v)}`)))),
+      h('label.field', h('span.lbl', 'Speed ', rateOut), h('input', { type: 'range', min: 0.6, max: 1.3, step: 0.05, value: prefs.rate, oninput: e => { prefs.rate = +e.target.value; rateOut.textContent = prefs.rate.toFixed(2) + '×'; save(); } })),
+      h('label.field', h('span.lbl', 'Pitch ', pitchOut), h('input', { type: 'range', min: 0.7, max: 1.3, step: 0.05, value: prefs.pitch, oninput: e => { prefs.pitch = +e.target.value; pitchOut.textContent = prefs.pitch.toFixed(2); save(); } })),
+      h('div.row', h('button.btn.primary', { onclick: preview }, '▶ Preview'), h('button.btn', { onclick: stopSpeaking }, 'Stop')),
+      hasNatural ? h('p.small', { style: { marginTop: '10px' } }, `✓ This device has a natural-sounding voice (${best.name}).`)
+        : h('div.tip', { style: { marginTop: '12px' } }, h('b', 'Get a more realistic voice on this device'),
+          ios ? h('p', 'Open the iPhone Settings app → Accessibility → Read & Speak (called Spoken Content on older iOS) → Voices → English. Pick a voice such as Ava, Zoe or Evan and download its Premium or Enhanced version. Then fully close and reopen this app and it will be chosen automatically.')
+            : isEdge ? h('p', 'Microsoft\'s "Natural" voices load over the internet. Connect, reopen the app, and they will appear in the list above.')
+              : h('p', 'On Windows, open and install this app with Microsoft Edge instead. Edge includes free neural voices (Ava, Andrew, Aria, Jenny and more, marked "Natural") that sound close to a real person.')));
+  }
+
   root.append(filePick,
     pageHeader('Settings'),
     h('div.card', h('h2', 'Your name'), h('input', { type: 'text', value: name, placeholder: 'Used in your greeting', onchange: async e => { await db.kv.set('name', e.target.value.trim()); db.dirty++; toast('Saved'); } })),
+
+    voiceCard,
 
     h('div.card', h('h2', '🔄 Sync between devices'),
       h('p.small', 'Keeps your iPhone and PC in step through a private GitHub repository that only you can open. Enter the same two values on every device.'),
@@ -77,6 +108,6 @@ export async function render(root) {
 
     h('div.card', h('h2', 'Danger zone'),
       h('button.btn.danger', { onclick: async () => { if (await confirmBox('Erase everything on this device? Synced data in your repository is not touched.', 'Erase')) { await db.clearAll(); location.hash = '#/today'; location.reload(); } } }, 'Erase all data on this device')),
-    h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything · v1.0'),
+    h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything · v1.1'),
   );
 }

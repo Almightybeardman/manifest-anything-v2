@@ -89,6 +89,10 @@ window.addEventListener('hashchange', route);
   await route();
   initSync(route);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('sw.js').catch(() => { });
+    // When a new version takes over, reload once so the update shows straight away
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded && !document.querySelector('.modal-back, .stage') && !window.manifestAudioPlaying?.()) { reloaded = true; location.reload(); } });
   }
 })();

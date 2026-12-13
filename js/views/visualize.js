@@ -27,7 +27,7 @@ async function run(s, intention) {
   function show() {
     const t = fill(s.steps[i][1], intention);
     const d = h('div', t); d.style.animation = 'rise .6s'; text.replaceChildren(d);
-    stopSpeaking(); if (prefs.voice) speak(t, { rate: 0.85 });
+    stopSpeaking(); if (prefs.voice) speak(t, { slow: true });
   }
   async function next() {
     elapsed += s.steps[i][0] - left;
