@@ -2,6 +2,8 @@
 import { h } from './ui.js';
 import { db } from './db.js';
 
+export const canSpeak = () => 'speechSynthesis' in window;
+
 let wakeLock = null;
 async function keepAwake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { } }
 function releaseAwake() { try { wakeLock?.release(); } catch { } wakeLock = null; }
@@ -27,7 +29,6 @@ export function openStage({ onClose } = {}) {
 // Uses the voices built into the device. Quality varies a lot between voices, so we rank
 // them and default to the most natural one available (neural "Natural" voices in Edge,
 // Premium/Enhanced voices on iPhone), and let the person override it in Settings.
-export const canSpeak = () => 'speechSynthesis' in window;
 const NOVELTY = /albert|bad news|bahh|bells|boing|bubbles|cellos|jester|organ|superstar|trinoids|whisper|wobble|zarvox|good news|grandma|grandpa|eddy|flo\b|reed|rocko|sandy|shelley|fred|junior|kathy|ralph/i;
 const WARM = /\b(ava|zoe|evan|nathan|joelle|noelle|samantha|allison|susan|tom|aria|jenny|emma|andrew|brian|sonia|libby|michelle|karen|daniel|moira|serena)\b/i;
 
@@ -47,12 +48,20 @@ function score(v) {
 }
 
 let voicesPromise;
+const voiceListeners = new Set();
+// Edge adds its online "Natural" voices a moment after the local ones, so keep listening
+// and tell any open screen when the list grows.
+export function onVoicesChanged(fn) { voiceListeners.add(fn); return () => voiceListeners.delete(fn); }
+if (canSpeak()) {
+  speechSynthesis.getVoices(); // warms up the list early
+  speechSynthesis.addEventListener?.('voiceschanged', () => voiceListeners.forEach(fn => { try { fn(); } catch { } }));
+}
 export function loadVoices() {
   if (!canSpeak()) return Promise.resolve([]);
   voicesPromise ||= new Promise(res => {
     const got = () => speechSynthesis.getVoices();
     if (got().length) return res(got());
-    speechSynthesis.addEventListener('voiceschanged', () => res(got()), { once: true });
+    speechSynthesis.addEventListener?.('voiceschanged', () => res(got()), { once: true });
     setTimeout(() => res(got()), 1500); // some browsers never fire the event
   });
   return voicesPromise.then(() => speechSynthesis.getVoices());

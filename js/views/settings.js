@@ -2,7 +2,7 @@ import { h, toast, confirmBox, pageHeader, fmtDate } from '../ui.js';
 import { db } from '../db.js';
 import { getSyncConfig, setSyncConfig, syncNow, testSync, syncState } from '../sync.js';
 import { refresh } from '../app.js';
-import { canSpeak, rankedVoices, voiceQuality, getVoicePrefs, setVoicePrefs, speak, stopSpeaking } from '../stage.js';
+import { onVoicesChanged, canSpeak, rankedVoices, voiceQuality, getVoicePrefs, setVoicePrefs, speak, stopSpeaking } from '../stage.js';
 
 const toDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 
@@ -52,7 +52,10 @@ export async function render(root) {
     const best = list[0];
     const hasNatural = best && ['Natural', 'Premium', 'Siri', 'Enhanced'].includes(voiceQuality(best));
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    const isEdge = /Edg\//.test(navigator.userAgent);
+    const isEdge = /Edg\//.test(navigator.userAgent), isWin = /Windows/.test(navigator.userAgent);
+    const browser = isEdge ? 'Microsoft Edge' : /OPR\//.test(navigator.userAgent) ? 'Opera' : /Firefox\//.test(navigator.userAgent) ? 'Firefox' : /Chrome\//.test(navigator.userAgent) ? 'Google Chrome' : ios ? 'Safari (iPhone)' : 'this browser';
+    const using = list.find(v => v.name === prefs.name) || best;
+    const count = list.length;
     const save = () => setVoicePrefs(prefs);
     const preview = () => { stopSpeaking(); speak('I am becoming the person who makes this happen. I trust the process, and I do my part every day.'); };
     const rateOut = h('b', prefs.rate.toFixed(2) + '×'), pitchOut = h('b', prefs.pitch.toFixed(2));
@@ -65,11 +68,16 @@ export async function render(root) {
       h('label.field', h('span.lbl', 'Speed ', rateOut), h('input', { type: 'range', min: 0.6, max: 1.3, step: 0.05, value: prefs.rate, oninput: e => { prefs.rate = +e.target.value; rateOut.textContent = prefs.rate.toFixed(2) + '×'; save(); } })),
       h('label.field', h('span.lbl', 'Pitch ', pitchOut), h('input', { type: 'range', min: 0.7, max: 1.3, step: 0.05, value: prefs.pitch, oninput: e => { prefs.pitch = +e.target.value; pitchOut.textContent = prefs.pitch.toFixed(2); save(); } })),
       h('div.row', h('button.btn.primary', { onclick: preview }, '▶ Preview'), h('button.btn', { onclick: stopSpeaking }, 'Stop')),
-      hasNatural ? h('p.small', { style: { marginTop: '10px' } }, `✓ This device has a natural-sounding voice (${best.name}).`)
-        : h('div.tip', { style: { marginTop: '12px' } }, h('b', 'Get a more realistic voice on this device'),
+      h('p.small', { style: { marginTop: '10px' } }, `Running in ${browser} · ${count} voice${count === 1 ? '' : 's'} found · using ${using ? `${using.name} (${voiceQuality(using)})` : 'the device default'}`),
+      hasNatural ? h('p.small', `✓ This device has a natural-sounding voice (${best.name}).`)
+        : h('div.card.gold', { style: { margin: '12px 0 0' } }, h('b', '⚠️ No natural voice is available here, so speech will sound robotic'),
           ios ? h('p', 'Open the iPhone Settings app → Accessibility → Read & Speak (called Spoken Content on older iOS) → Voices → English. Pick a voice such as Ava, Zoe or Evan and download its Premium or Enhanced version. Then fully close and reopen this app and it will be chosen automatically.')
-            : isEdge ? h('p', 'Microsoft\'s "Natural" voices load over the internet. Connect, reopen the app, and they will appear in the list above.')
-              : h('p', 'On Windows, open and install this app with Microsoft Edge instead. Edge includes free neural voices (Ava, Andrew, Aria, Jenny and more, marked "Natural") that sound close to a real person.')));
+            : isEdge ? h('p', 'Microsoft\'s "Natural" voices load over the internet. Check your connection, then close and reopen the app. They will appear in the list above.')
+              : isWin ? h('div', h('p', `${browser} only offers Windows' older voices. Microsoft Edge includes free neural voices (Ava, Andrew, Aria, Jenny, marked "Natural") that sound close to a real person. Open the app in Edge, then install it from there.`),
+                h('a.btn.primary.sm', { href: 'microsoft-edge:' + location.origin + location.pathname }, 'Open in Microsoft Edge'))
+                : h('p', 'Try a different browser on this device, or install a higher-quality voice in the system settings.')));
+    const off = onVoicesChanged(() => { off(); if (location.hash.includes('settings')) refresh(); });
+    setTimeout(off, 15000);
   }
 
   root.append(filePick,
@@ -108,6 +116,6 @@ export async function render(root) {
 
     h('div.card', h('h2', 'Danger zone'),
       h('button.btn.danger', { onclick: async () => { if (await confirmBox('Erase everything on this device? Synced data in your repository is not touched.', 'Erase')) { await db.clearAll(); location.hash = '#/today'; location.reload(); } } }, 'Erase all data on this device')),
-    h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything · v1.1'),
+    h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything · v1.2'),
   );
 }
