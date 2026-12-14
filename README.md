@@ -16,7 +16,7 @@ A personal manifestation practice app for iPhone and Windows. One codebase, inst
 | Habits | Daily habit tracker with cues, streaks and a 66-day progress bar |
 | Insights | Streaks, heatmap and practice totals |
 | Research | Plain-language summary of the evidence behind every feature |
-| Settings | Sync, calendar reminders, backup and restore |
+| Settings | AI voice, device voice, sync, calendar reminders, backup and restore |
 
 ## Install
 
@@ -35,9 +35,13 @@ Data is stored on each device. Optional sync uses a private GitHub repository th
 
 The app syncs when it opens, when you return to it, and shortly after changes.
 
+## AI voice
+
+Settings → AI voice downloads a neural text-to-speech model (Kokoro, about 88 MB, once) that runs entirely in the browser. Each spoken line is generated once, saved as a clip and synced, so other devices can play it without the model. Clips can also be added to audio studio tracks. See `THIRD_PARTY.md` for licenses.
+
 ## Tech
 
-No build step and no dependencies: plain HTML, CSS and JavaScript modules, IndexedDB for storage, a service worker for offline use, Web Audio for rendering tracks. Any static host works. `.github/workflows/pages.yml` deploys to GitHub Pages.
+No build step: plain HTML, CSS and JavaScript modules, IndexedDB for storage, a service worker for offline use, Web Audio for rendering tracks. The only vendored code is the AI voice runtime in `tts/`. Any static host works. `.github/workflows/pages.yml` deploys to GitHub Pages.
 
 Run locally with `python3 -m http.server` in this folder and open <http://localhost:8000>.
 

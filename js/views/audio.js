@@ -2,6 +2,7 @@ import { h, modal, toast, confirmBox, pageHeader, tip, fmtTime } from '../ui.js'
 import { db, uid, logActivity } from '../db.js';
 import { SOLFEGGIO, BINAURAL, BEDS, VOICE_LEVELS, DEFAULT_CONFIG, renderTrack, startRecording } from '../audio-engine.js';
 import { refresh } from '../app.js';
+import { aiSupported, aiDownloaded, aiLoaded, loadAi, getClip, sentences, MODEL_MB } from '../tts.js';
 
 // Player state lives at module level so audio keeps playing while you use other screens.
 window.manifestAudioPlaying = () => !!(player.audio && !player.audio.paused && player.endAt !== -1 && player.url);
@@ -33,6 +34,47 @@ function recordModal(suggest = '') {
     }, '● Start recording');
     return h('div.stack', h('h2', 'Record your voice'), label, status, h('div', { style: { textAlign: 'center', padding: '10px 0' } }, btn));
   }, { onClose: () => { clearInterval(tick); rec?.cancel(); } });
+}
+
+// Generates AI voice clips for chosen affirmations and adds them as voice layers
+async function aiClipsModal(tone) {
+  const affs = await db.all('affirmation');
+  const have = new Set((await db.all('recording')).filter(r => r.ai).map(r => r.label));
+  const groups = [['fav', '★ Favourites', affs.filter(a => a.fav)], ...(tone ? [['set', `${tone} Hz set`, affs.filter(a => a.set === tone)]] : []), ['all', 'All affirmations', affs]].filter(g => g[2].length);
+  if (!groups.length) return toast('Add some affirmations first');
+  const ready = await aiDownloaded();
+  modal(c => {
+    let pickId = groups[0][0], busy = false, cancelled = false;
+    const status = h('p.small', ready ? 'Each line takes a few seconds the first time.' : `The AI voice (${MODEL_MB} MB) will download first. This happens once.`);
+    const bar = h('i', { style: { width: '0%' } });
+    const chips = h('div.chips', groups.map(([id, label, list]) => h('button.chip' + (id === pickId ? '.on' : ''), { type: 'button', onclick: e => { pickId = id; chips.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); e.target.classList.add('on'); } }, `${label} (${list.length})`)));
+    const go = h('button.btn.primary', { onclick: async () => {
+      if (busy) return; busy = true; go.disabled = true;
+      const list = groups.find(g => g[0] === pickId)[2].filter(a => !have.has(a.text));
+      try {
+        if (!aiLoaded()) await loadAi(p => { bar.style.width = Math.round(p.loaded / p.total * 100) + '%'; status.textContent = p.stage === 'starting' ? 'Starting the voice engine…' : `Downloading voice… ${Math.round(p.loaded / 1048576)} of ${MODEL_MB} MB`; });
+        let n = 0;
+        for (const a of list) {
+          if (cancelled) return;
+          status.textContent = `Generating ${n + 1} of ${list.length}: “${a.text}”`; bar.style.width = Math.round(n / list.length * 100) + '%';
+          const parts = []; for (const s of sentences(a.text)) { const b = await getClip(s); if (b) parts.push(b); }
+          if (parts.length) { const key = 'rec-' + uid(); const blob = parts.length === 1 ? parts[0] : await joinWavs(parts); await db.blob.put(key, blob); await db.put({ kind: 'recording', blobKey: key, mime: 'audio/wav', label: a.text, secs: 0, on: true, ai: true }); }
+          n++;
+        }
+        c(); toast(list.length ? `Added ${list.length} AI voice clips` : 'Those are already in your voice list'); refresh();
+      } catch (e) { status.textContent = '⚠️ ' + (e.message || e); busy = false; go.disabled = false; }
+    } }, '✨ Generate');
+    return h('div.stack', h('h2', 'Add AI voice clips'), h('p.small', 'Turns your affirmations into spoken clips with the AI voice chosen in Settings. They join your recordings below and play in the track at whatever level you choose, down to subliminal.'), chips, h('div.progress', bar), status, h('div.row.end', go));
+  });
+}
+// Joins 16-bit mono WAV blobs of the same sample rate, with a short gap between
+async function joinWavs(blobs) {
+  const bufs = await Promise.all(blobs.map(b => b.arrayBuffer()));
+  const rate = new DataView(bufs[0]).getUint32(24, true), gap = new Uint8Array(Math.round(rate * 0.35) * 2);
+  const chunks = []; bufs.forEach((b, i) => { if (i) chunks.push(gap); chunks.push(new Uint8Array(b, 44)); });
+  const len = chunks.reduce((n, c) => n + c.length, 0), head = new Uint8Array(bufs[0].slice(0, 44)), dv = new DataView(head.buffer);
+  dv.setUint32(4, 36 + len, true); dv.setUint32(40, len, true);
+  return new Blob([head, ...chunks], { type: 'audio/wav' });
 }
 
 async function importAudio(files) {
@@ -134,13 +176,13 @@ export async function render(root) {
     h('div.layer', h('label', '🎵 Sound frequency'), tones, h('div.row', custom, h('span.small', '40 to 1200 Hz')), toneInfo, slider('toneVol', 'Tone volume')),
     h('div.layer', h('label', '🧠 Binaural beat'), h('p.small', 'Needs headphones. Each ear gets a slightly different tone and your brain hears the difference as a pulse.'), beats, slider('beatVol', 'Beat volume')),
     h('div.layer', h('label', '🌧 Background bed'), beds, slider('bedVol', 'Bed volume')),
-    h('div.layer', h('div.row.between', h('label', '🎙 Your voice'), h('div.row', h('button.btn.sm', { onclick: () => filePick.click() }, 'Import audio'), h('button.btn.sm.violet', { onclick: () => recordModal() }, '● Record'))),
+    h('div.layer', h('div.row.between', h('label', '🎙 Your voice'), h('div.row', aiSupported() ? h('button.btn.sm.primary', { onclick: () => aiClipsModal(cfg.tone) }, '✨ AI voice') : null, h('button.btn.sm', { onclick: () => filePick.click() }, 'Import'), h('button.btn.sm.violet', { onclick: () => recordModal() }, '● Record'))),
       recs.length ? recs.map(r => h('div.list-item', { style: { padding: '8px 0' } },
         h('input', { type: 'checkbox', checked: r.on !== false, 'aria-label': 'Include in track', onchange: async e => { r.on = e.target.checked; await db.put(r); } }),
-        h('div.body', h('div.title', r.label), r.secs ? h('span.small', fmtTime(r.secs)) : null),
+        h('div.body', h('div.title', r.label), r.ai ? h('span.tag', '✨ AI voice') : r.secs ? h('span.small', fmtTime(r.secs)) : null),
         h('button.icon-btn', { title: 'Play', onclick: async () => { let a = previews.get(r.id); if (!a) { const b = await db.blob.get(r.blobKey); if (!b) return toast('Recording not on this device yet. Sync first.'); a = new Audio(URL.createObjectURL(b)); previews.set(r.id, a); } if (a.paused) a.play(); else { a.pause(); a.currentTime = 0; } } }, '▶'),
         h('button.icon-btn', { title: 'Delete', onclick: async () => { if (await confirmBox('Delete this recording?')) { await db.blob.del(r.blobKey); await db.del(r.id); refresh(); } } }, '🗑')))
-        : h('p.small', 'Record your affirmations in your own voice. Hearing yourself say them is more personal than a stranger\'s voice, and it is what turns this into a real subliminal track.'),
+        : h('p.small', 'Add spoken affirmations to the track: record them in your own voice, or tap AI voice to have them spoken for you.'),
       h('p.small', { style: { marginTop: '8px' } }, 'Voice level in the mix'), levels,
       h('label.field', { style: { margin: '8px 0 0' } }, h('span.small', 'Pause between recordings (seconds)'), h('input', { type: 'range', min: 1, max: 15, step: 1, value: cfg.gap, oninput: e => set('gap', +e.target.value) }))),
 

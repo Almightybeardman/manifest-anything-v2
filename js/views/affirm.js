@@ -3,6 +3,7 @@ import { db, logActivity } from '../db.js';
 import { AREAS, areaOf } from '../data.js';
 import { openStage, speak, stopSpeaking, canSpeak } from '../stage.js';
 import { refresh } from '../app.js';
+import { getAiOn, prepare } from '../tts.js';
 
 let filter = 'all';
 
@@ -25,15 +26,17 @@ export async function practice(list) {
   if (!list.length) return toast('Add an affirmation first');
   const settings = await db.kv.get('affirmSettings', { secs: 8, voice: false });
   const deck = shuffle(list);
-  let i = 0, timer = null, paused = false, logged = false, again = false;
-  const stage = openStage({ onClose: () => { clearTimeout(timer); if (again) return; if (location.hash.includes('practice')) location.hash = '#/affirm'; else refresh(); } });
+  let i = 0, timer = null, paused = false, logged = false, again = false, prep = null;
+  const warm = async () => { if (!prep && settings.voice && await getAiOn()) { prep = prepare(deck.map(a => a.text)); prep.done.catch(() => { }); } };
+  warm();
+  const stage = openStage({ onClose: () => { clearTimeout(timer); prep?.cancel(); if (again) return; if (location.hash.includes('practice')) location.hash = '#/affirm'; else refresh(); } });
   const text = h('div.big-text.serif');
   const counter = h('div.small');
   const breath = h('div.breath');
   const pauseBtn = h('button.btn', { onclick: () => { paused = !paused; pauseBtn.textContent = paused ? '▶ Resume' : '⏸ Pause'; if (paused) { clearTimeout(timer); stopSpeaking(); } else show(); } }, '⏸ Pause');
-  const voiceBtn = h('button.btn', { onclick: async () => { settings.voice = !settings.voice; await db.kv.set('affirmSettings', settings); voiceBtn.textContent = settings.voice ? '🔊 Voice on' : '🔇 Voice off'; if (!settings.voice) stopSpeaking(); } }, settings.voice ? '🔊 Voice on' : '🔇 Voice off');
+  const voiceBtn = h('button.btn', { onclick: async () => { settings.voice = !settings.voice; await db.kv.set('affirmSettings', settings); warm(); voiceBtn.textContent = settings.voice ? '🔊 Voice on' : '🔇 Voice off'; if (!settings.voice) stopSpeaking(); } }, settings.voice ? '🔊 Voice on' : '🔇 Voice off');
   stage.el.append(h('div.top', counter, h('div.small', 'Breathe with the circle. Say each line out loud and mean it.')), breath, text,
-    h('div.controls', h('button.btn', { onclick: () => step(-1) }, '‹ Back'), pauseBtn, canSpeak() ? voiceBtn : null, h('button.btn.primary', { onclick: () => step(1) }, 'Next ›')));
+    h('div.controls', h('button.btn', { onclick: () => step(-1) }, '‹ Back'), pauseBtn, voiceBtn, h('button.btn.primary', { onclick: () => step(1) }, 'Next ›')));
   stage.el.addEventListener('stagekey', e => { if (e.detail === 'ArrowRight' || e.detail === ' ') step(1); if (e.detail === 'ArrowLeft') step(-1); });
 
   async function finish() {
@@ -78,7 +81,7 @@ export async function render(root, params) {
     shown.length ? h('div.card', shown.map(a => h('div.list-item',
       h('button.icon-btn' + (a.fav ? '.on' : ''), { title: 'Favourite', onclick: async () => { a.fav = !a.fav; await db.put(a); refresh(); } }, a.fav ? '★' : '☆'),
       h('div.body', h('div.title.serif', a.text), h('span.tag', `${areaOf(a.area).icon} ${areaOf(a.area).label}`)),
-      canSpeak() ? h('button.icon-btn', { title: 'Speak', onclick: () => { stopSpeaking(); speak(a.text); } }, '🔊') : null,
+      h('button.icon-btn', { title: 'Speak', onclick: () => { stopSpeaking(); speak(a.text); } }, '🔊'),
       h('button.icon-btn', { title: 'Edit', onclick: () => editor(a) }, '✎'),
       h('button.icon-btn', { title: 'Delete', onclick: async () => { if (await confirmBox('Delete this affirmation?')) { await db.del(a.id); refresh(); } } }, '🗑'))))
       : empty('💬', 'Nothing here yet', 'Write an affirmation in your own words.', h('button.btn.primary', { onclick: () => editor() }, '＋ New affirmation')),

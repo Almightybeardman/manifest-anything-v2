@@ -2,6 +2,7 @@ import { h, toast, confirmBox, pageHeader, fmtDate } from '../ui.js';
 import { db } from '../db.js';
 import { getSyncConfig, setSyncConfig, syncNow, testSync, syncState } from '../sync.js';
 import { refresh } from '../app.js';
+import { AI_VOICES, MODEL_MB, aiSupported, aiHeavyDevice, aiDownloaded, aiLoaded, loadAi, getAiPrefs, setAiPrefs, getAiOn, setAiOn, prepare, clipCount, clearClips } from '../tts.js';
 import { onVoicesChanged, canSpeak, rankedVoices, voiceQuality, getVoicePrefs, setVoicePrefs, speak, stopSpeaking } from '../stage.js';
 
 const toDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
@@ -44,6 +45,41 @@ export async function render(root) {
   const mIn = h('input', { type: 'time', value: '07:30' }), eIn = h('input', { type: 'time', value: '21:00' });
   const filePick = h('input', { type: 'file', accept: 'application/json,.json', style: { display: 'none' }, onchange: e => e.target.files[0] && importBackup(e.target.files[0]) });
 
+  // --- AI voice ---
+  let aiCard = null;
+  if (aiSupported()) {
+    const ai = await getAiPrefs(); const have = await aiDownloaded(); const on = await getAiOn(); const clips = await clipCount();
+    const countEl = h('span', `${clips} saved clip${clips === 1 ? '' : 's'}. `);
+    const msg = h('p.small'); const bar = h('i', { style: { width: '0%' } }); const barWrap = h('div.progress', { style: { display: 'none', margin: '10px 0' } }, bar);
+    const progress = (frac, text) => { barWrap.style.display = ''; bar.style.width = Math.round(frac * 100) + '%'; msg.textContent = text; };
+    const start = async () => {
+      await loadAi(p => progress(p.loaded / p.total, p.stage === 'starting' ? 'Starting the voice engine…' : `Downloading voice… ${Math.round(p.loaded / 1048576)} of ${MODEL_MB} MB`));
+      barWrap.style.display = 'none';
+    };
+    const sample = 'I am becoming the person who makes this happen. I trust the process, and I do my part every day.';
+    const run = async (btn, fn) => { btn.disabled = true; try { await fn(); } catch (e) { msg.textContent = '⚠️ ' + (e.message || e); barWrap.style.display = 'none'; } btn.disabled = false; };
+    aiCard = h('div.card.glow', h('h2', '✨ AI voice'),
+      h('p.small', 'A lifelike neural voice that runs inside the app. It is free, needs no account, and works offline after a one-time download. Each line is generated once (a few seconds), then saved so it plays instantly and syncs to your other devices.'),
+      !have ? h('div',
+        aiHeavyDevice ? h('p.small', '📱 The voice model is heavy for a phone. The easiest route is to set it up on your PC and let sync bring the finished clips here. You can still try it on this device.') : null,
+        h('button.btn.primary', { onclick: e => run(e.target, async () => { await start(); await setAiOn(true); toast('AI voice ready'); refresh(); }) }, `⬇ Download AI voice (${MODEL_MB} MB)`),
+        clips ? h('p.small', { style: { marginTop: '8px' } }, `${clips} synced clips from another device are available here.`) : null)
+        : h('div',
+          h('label.row', { style: { marginBottom: '12px' } }, h('input', { type: 'checkbox', checked: on, onchange: async e => { await setAiOn(e.target.checked); toast(e.target.checked ? 'AI voice on' : 'Using the device voice'); } }), h('span', 'Use the AI voice for affirmations and guided sessions')),
+          h('label.field', h('span.lbl', 'Voice'), h('select', { onchange: async e => { await setAiPrefs({ voice: e.target.value }); } }, AI_VOICES.map(v => h('option', { value: v.id, selected: v.id === ai.voice }, `${v.name} · ${v.desc}`)))),
+          h('label.field', h('span.lbl', 'Speed'), h('select', { onchange: async e => { await setAiPrefs({ speed: +e.target.value }); } }, [[0.8, 'Slow and calm'], [0.9, 'Relaxed'], [0.95, 'Natural'], [1.05, 'Brisk']].map(([v, l]) => h('option', { value: v, selected: v === ai.speed }, l)))),
+          h('div.row',
+            h('button.btn.primary', { onclick: e => run(e.target, async () => { stopSpeaking(); if (!aiLoaded()) await start(); msg.textContent = 'Generating preview…'; await setAiOn(true); await speak(sample); msg.textContent = ''; }) }, '▶ Preview'),
+            h('button.btn', { onclick: e => run(e.target, async () => {
+              if (!aiLoaded()) await start();
+              const affs = await db.all('affirmation');
+              const made = await prepare(affs.map(a => a.text), (n, total) => progress(n / total, `Preparing your affirmations… ${n} of ${total}`)).done;
+              barWrap.style.display = 'none'; countEl.textContent = `${await clipCount()} saved clips. `; msg.textContent = `✓ All ${affs.length} affirmations are ready${made ? ` (${made} new clips)` : ''}.`;
+            }) }, '⚡ Prepare all affirmations')),
+          h('p.small', { style: { marginTop: '10px' } }, countEl, clips ? h('a', { href: '#', onclick: async e => { e.preventDefault(); if (await confirmBox('Delete all saved AI voice clips? They will be regenerated when needed.', 'Delete clips')) { await clearClips(); refresh(); } } }, 'Clear clips') : null)),
+      barWrap, msg);
+  }
+
   // --- Voice ---
   let voiceCard = null;
   if (canSpeak()) {
@@ -57,10 +93,10 @@ export async function render(root) {
     const using = list.find(v => v.name === prefs.name) || best;
     const count = list.length;
     const save = () => setVoicePrefs(prefs);
-    const preview = () => { stopSpeaking(); speak('I am becoming the person who makes this happen. I trust the process, and I do my part every day.'); };
+    const preview = async () => { stopSpeaking(); const was = await getAiOn(); await setAiOn(false); await speak('I am becoming the person who makes this happen. I trust the process, and I do my part every day.'); await setAiOn(was); };
     const rateOut = h('b', prefs.rate.toFixed(2) + '×'), pitchOut = h('b', prefs.pitch.toFixed(2));
-    voiceCard = h('div.card', h('h2', '🗣 Voice'),
-      h('p.small', 'Used when affirmations are read aloud and for guided visualisations. Voices come from this device, so each device has its own setting.'),
+    voiceCard = h('div.card', h('h2', '🗣 Device voice'),
+      h('p.small', 'The fallback when the AI voice is off or a line has no clip yet. Voices come from this device, so each device has its own setting.'),
       h('label.field', h('span.lbl', 'Voice'),
         h('select', { onchange: async e => { prefs.name = e.target.value; await save(); preview(); } },
           h('option', { value: '', selected: !prefs.name }, best ? `Best available (${best.name})` : 'Device default'),
@@ -84,7 +120,7 @@ export async function render(root) {
     pageHeader('Settings'),
     h('div.card', h('h2', 'Your name'), h('input', { type: 'text', value: name, placeholder: 'Used in your greeting', onchange: async e => { await db.kv.set('name', e.target.value.trim()); db.dirty++; toast('Saved'); } })),
 
-    voiceCard,
+    aiCard, voiceCard,
 
     h('div.card', h('h2', '🔄 Sync between devices'),
       h('p.small', 'Keeps your iPhone and PC in step through a private GitHub repository that only you can open. Enter the same two values on every device.'),
@@ -116,6 +152,6 @@ export async function render(root) {
 
     h('div.card', h('h2', 'Danger zone'),
       h('button.btn.danger', { onclick: async () => { if (await confirmBox('Erase everything on this device? Synced data in your repository is not touched.', 'Erase')) { await db.clearAll(); location.hash = '#/today'; location.reload(); } } }, 'Erase all data on this device')),
-    h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything · v1.2'),
+    h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything · v1.3'),
   );
 }

@@ -1,6 +1,7 @@
 // Fullscreen "stage" used by practice, guided sessions and the vision slideshow.
 import { h } from './ui.js';
 import { db } from './db.js';
+import { getAiOn, getClip, playClip, stopClip } from './tts.js';
 
 export const canSpeak = () => 'speechSynthesis' in window;
 
@@ -81,17 +82,21 @@ let speakGen = 0;
 // Speaks sentence by sentence with a short breath between, which sounds far less robotic
 // than one long utterance (and avoids Chrome cutting off long passages).
 export async function speak(text, { slow = false } = {}) {
-  if (!canSpeak() || !text) return;
+  if (!text) return;
   const gen = ++speakGen;
   const prefs = await getVoicePrefs();
-  const list = await rankedVoices();
+  const list = canSpeak() ? await rankedVoices() : [];
   const voice = list.find(v => v.name === prefs.name) || list[0];
   if (gen !== speakGen) return;
-  const natural = voice && ['Natural', 'Premium', 'Siri', 'Enhanced'].includes(voiceQuality(voice));
+  const aiOn = await getAiOn().catch(() => false);
   const parts = text.replace(/[“”"]/g, '').match(/[^.!?…]+[.!?…]*\s*/g)?.map(x => x.trim()).filter(Boolean) || [text];
   for (const part of parts) {
     if (gen !== speakGen) return;
-    await new Promise(res => {
+    let clip = null;
+    if (aiOn) { try { clip = await getClip(part); } catch (e) { console.warn('AI voice unavailable, using device voice', e); } }
+    if (gen !== speakGen) return;
+    if (clip) await playClip(clip);
+    else if (canSpeak()) await new Promise(res => {
       const u = new SpeechSynthesisUtterance(part);
       if (voice) { u.voice = voice; u.lang = voice.lang; }
       u.rate = prefs.rate * (slow ? 0.93 : 1);
@@ -104,4 +109,4 @@ export async function speak(text, { slow = false } = {}) {
     await new Promise(r => setTimeout(r, slow ? 650 : 350));
   }
 }
-export function stopSpeaking() { speakGen++; try { speechSynthesis?.cancel(); } catch { } }
+export function stopSpeaking() { speakGen++; stopClip(); try { speechSynthesis?.cancel(); } catch { } }

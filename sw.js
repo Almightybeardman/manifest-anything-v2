@@ -1,19 +1,37 @@
 // Offline support: serve from cache first, refresh the cache in the background.
 const VERSION = 'v1.0.0';
 const CACHE = 'manifest-' + VERSION;
+const TTS_CACHE = 'manifest-tts-v1'; // AI voice files: large and unchanging, so kept across app updates
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/db.js', 'js/ui.js', 'js/data.js', 'js/stage.js', 'js/sync.js', 'js/audio-engine.js',
+  'js/app.js', 'js/db.js', 'js/ui.js', 'js/data.js', 'js/stage.js', 'js/sync.js', 'js/audio-engine.js', 'js/tts.js', 'js/tts-worker.js',
   ...['today', 'affirm', 'audio', 'vision', 'intentions', 'visualize', 'journal', 'habits', 'insights', 'research', 'settings'].map(v => `js/views/${v}.js`),
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== TTS_CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+// Adds the headers that let the AI voice use several CPU cores (cross-origin isolation).
+function isolate(res) {
+  if (!res || res.status === 0 || res.type === 'opaque') return res;
+  const h = new Headers(res.headers);
+  h.set('Cross-Origin-Opener-Policy', 'same-origin'); h.set('Cross-Origin-Embedder-Policy', 'require-corp'); h.set('Cross-Origin-Resource-Policy', 'same-origin');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.includes('/tts/')) {
+    e.respondWith(caches.open(TTS_CACHE).then(async cache => {
+      const hit = await cache.match(e.request);
+      if (hit) return isolate(hit);
+      const res = await fetch(e.request);
+      if (res.ok) cache.put(e.request, res.clone()).catch(() => { });
+      return isolate(res);
+    }));
+    return;
+  }
   e.respondWith(caches.open(CACHE).then(async cache => {
     const hit = await cache.match(e.request, { ignoreSearch: true });
     const net = fetch(e.request).then(res => { if (res.ok) cache.put(e.request, res.clone()); return res; }).catch(() => hit);
-    return hit || net;
+    return isolate(await (hit || net));
   }));
 });
