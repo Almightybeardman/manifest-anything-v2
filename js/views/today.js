@@ -50,8 +50,8 @@ export async function render(root) {
       return h('div.card.gold', h('div.row.between', h('h2', `💞 ${p.name}`), h('span.tag' + (counts.ritualAm && counts.ritualPm ? '.ok' : ''), `${(counts.ritualAm ? 1 : 0) + (counts.ritualPm ? 1 : 0)}/2 rituals`)),
         p.feel ? h('p.serif', '“' + p.feel + '”') : null,
         t ? h('div.phone', { style: { margin: '10px 0' } }, h('div.thread', h('div.bubble', h('div', t.caption), h('span.bt', `${p.name} · ${t.time || ''}`))), h('div.small', { style: { marginTop: '6px' } }, '✨ Visualization')) : null,
-        h('div.row', h('a.btn.sm' + (counts.ritualAm ? '' : '.primary'), { href: `#/focus/${p.id}/am` }, (counts.ritualAm ? '✓ ' : '') + '☀️ Morning ritual'),
-          h('a.btn.sm' + (counts.ritualPm || hr < 17 ? '' : '.primary'), { href: `#/focus/${p.id}/pm` }, (counts.ritualPm ? '✓ ' : '') + '🌙 Night ritual'),
+        h('div.row', h('a.btn.sm' + (counts.ritualAm ? '' : '.primary'), { href: `#/focus/${p.id}/am` }, (counts.ritualAm ? '✓ ' : '') + '☀️ Wake-up ritual'),
+          h('a.btn.sm' + (counts.ritualPm || !counts.ritualAm ? '' : '.primary'), { href: `#/focus/${p.id}/pm` }, (counts.ritualPm ? '✓ ' : '') + '🌙 Bedtime ritual'),
           h('a.btn.sm', { href: `#/focus/${p.id}` }, 'Open')));
     }),
 

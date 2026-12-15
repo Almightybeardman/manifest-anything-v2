@@ -49,7 +49,9 @@ export const RITUAL_PROMPTS = {
   ],
 };
 
-const DEFAULTS = { tone: 528, settle: 60, secs: 9, voice: true, toneVol: 0.18 };
+export const tonesOf = p => p.tones?.length ? p.tones : p.tone ? [p.tone] : [];
+const toneName = hz => SOLFEGGIO.find(x => x.hz === hz)?.name || '';
+const DEFAULTS = { tones: [528, 639, 432], tone: 528, settle: 60, secs: 9, voice: true, toneVol: 0.18 };
 
 // ---------- Editors ----------
 function personEditor(p = {}) {
@@ -60,11 +62,10 @@ function personEditor(p = {}) {
       { name: 'feel', label: 'How the relationship feels', type: 'textarea', rows: 3, placeholder: 'I feel loved, chosen and completely at ease with…', hint: 'This becomes your intention statement at the top of the page.' },
       { name: 'love', label: 'What I love about them', type: 'textarea', rows: 3, placeholder: 'Her laugh, how she…' },
       { name: 'vision', label: 'What it looks like when it is real', type: 'textarea', rows: 3, placeholder: 'We text every day, we…' },
-      { name: 'tone', label: 'Ritual frequency', type: 'select', options: [{ value: '0', label: 'No tone' }, ...SOLFEGGIO.map(s => ({ value: String(s.hz), label: `${s.hz} Hz · ${s.name}` }))], default: '528' },
-    ], { ...p, tone: String(p.tone ?? 528) }, {
+    ], p, {
       onSubmit: async d => {
         if (!d.name) return toast('Add their name first');
-        const rec = await db.put({ ...DEFAULTS, ...p, kind: 'person', ...d, tone: +d.tone });
+        const rec = await db.put({ ...DEFAULTS, ...p, kind: 'person', ...d });
         c(); toast('Saved 💞');
         if (!p.id) location.hash = '#/focus/' + rec.id; else refresh();
       },
@@ -124,20 +125,33 @@ export async function importPack(file, existing) {
   for (const text of pack.affirmations || []) if (!affs.has(text)) { await db.put({ kind: 'affirmation', area: 'love', fav: true, person: p.id, text }); n++; }
   for (const t of pack.texts || []) { const [caption, time] = Array.isArray(t) ? t : [t.text, t.time]; if (!viz.has(caption)) { await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time: time || '' }); n++; } }
   for (const w of pack.words || []) if (!viz.has(w)) { await db.put({ kind: 'vision', type: 'word', area: 'love', person: p.id, caption: w }); n++; }
+  const signs = new Set((await db.all('sign')).filter(x => x.person === p.id).map(x => x.text));
+  for (const sg of pack.signs || []) if (sg?.text && !signs.has(sg.text)) { await db.put({ kind: 'sign', person: p.id, text: sg.text, date: sg.date || todayKey() }); n++; }
   toast(`Imported ${p.name}: ${n} new items`);
   location.hash = '#/focus/' + p.id; refresh();
 }
 
 // ---------- Live tone for the ritual ----------
-function startTone(hz, vol) {
-  if (!hz) return { stop() { }, resume() { } };
+function startTone(list, vol) {
+  if (!list.length) return { stop() { }, resume() { }, next() { return 0; } };
   const AC = window.AudioContext || window.webkitAudioContext;
   const ctx = new AC(), osc = ctx.createOscillator(), g = ctx.createGain();
-  osc.frequency.value = hz; osc.type = 'sine'; g.gain.value = 0;
+  let i = 0, stopped = false;
+  osc.frequency.value = list[0]; osc.type = 'sine'; g.gain.value = 0;
   osc.connect(g).connect(ctx.destination); osc.start();
   g.gain.linearRampToValueAtTime(vol, ctx.currentTime + 3);
   ctx.resume?.().catch(() => { });
-  return { resume() { if (ctx.state === 'suspended') ctx.resume().catch(() => { }); }, stop() { if (ctx.state === 'closed' || this.done) return; this.done = true; try { g.gain.cancelScheduledValues(ctx.currentTime); g.gain.setValueAtTime(g.gain.value, ctx.currentTime); g.gain.linearRampToValueAtTime(0, ctx.currentTime + 1.2); setTimeout(() => ctx.close(), 1500); } catch { } } };
+  return {
+    resume() { if (ctx.state === 'suspended') ctx.resume().catch(() => { }); },
+    next() { // fade out, change tone, fade back in
+      if (stopped || list.length < 2) return list[i];
+      i = (i + 1) % list.length; const t = ctx.currentTime;
+      g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + 1.5);
+      osc.frequency.setValueAtTime(list[i], t + 1.5); g.gain.linearRampToValueAtTime(vol, t + 4);
+      return list[i];
+    },
+    stop() { if (stopped || ctx.state === 'closed') return; stopped = true; try { const t = ctx.currentTime; g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + 1.2); setTimeout(() => ctx.close().catch(() => { }), 1500); } catch { } },
+  };
 }
 
 const bubble = (t, name) => h('div.bubble', h('div', t.caption), t.time ? h('span.bt', t.time) : null);
@@ -158,10 +172,14 @@ async function ritual(p, when) {
   const settle = p.settle || DEFAULTS.settle, secs = p.secs || DEFAULTS.secs;
   let voice = p.voice !== false;
   let timer, step = 0, done = false;
-  const tone = startTone(p.tone ?? 528, p.toneVol || DEFAULTS.toneVol);
-  const stage = openStage({ onClose: () => { clearTimeout(timer); tone.stop(); if (/\/(am|pm)$/.test(location.hash)) location.hash = '#/focus/' + p.id; else refresh(); } });
+  const tones = tonesOf(p);
+  const tone = startTone(tones, p.toneVol || DEFAULTS.toneVol);
+  const toneLbl = hz => hz ? `${hz} Hz · ${toneName(hz)} playing${tones.length > 1 ? ` (${tones.indexOf(hz) + 1} of ${tones.length})` : ''}` : '';
+  const rot = tones.length > 1 ? setInterval(() => { const hz = tone.next(); setTimeout(() => { toneInfo.textContent = toneLbl(hz); }, 1500); }, (p.toneSecs || 45) * 1000) : null;
+  const stage = openStage({ onClose: () => { clearTimeout(timer); clearInterval(rot); tone.stop(); if (/\/(am|pm)$/.test(location.hash)) location.hash = '#/focus/' + p.id; else refresh(); } });
   stage.el.addEventListener('pointerdown', () => tone.resume());
-  const top = h('div.top', h('b', when === 'am' ? `☀️ Morning ritual · ${p.name}` : `🌙 Night ritual · ${p.name}`), h('div.small', p.tone ? `${p.tone} Hz playing` : ''));
+  const toneInfo = h('div.small', toneLbl(tones[0]));
+  const top = h('div.top', h('b', when === 'am' ? `☀️ Wake-up ritual · ${p.name}` : `🌙 Bedtime ritual · ${p.name}`), toneInfo);
   const body = h('div', { style: { width: '100%', maxWidth: '760px' } });
   const voiceBtn = h('button.btn', { onclick: () => { voice = !voice; voiceBtn.textContent = voice ? '🔊 Voice on' : '🔇 Voice off'; if (!voice) stopSpeaking(); } }, voice ? '🔊 Voice on' : '🔇 Voice off');
   const controls = h('div.controls', voiceBtn, h('button.btn.primary', { onclick: () => next() }, 'Next ›'));
@@ -197,7 +215,7 @@ async function ritual(p, when) {
   ];
 
   async function finish(text, prompt) {
-    if (done) return; done = true; clearTimeout(timer); stopSpeaking(); tone.stop();
+    if (done) return; done = true; clearTimeout(timer); clearInterval(rot); stopSpeaking(); tone.stop();
     if (text) await db.put({ kind: 'journal', type: when === 'am' ? 'script' : 'gratitude', person: p.id, text: `${prompt}\n${text}` });
     await logActivity(when === 'am' ? 'ritualAm' : 'ritualPm');
     body.replaceChildren(h('div.big-text.serif', when === 'am' ? 'Done. Carry that feeling into your day.' : 'Done. Sleep on it. It is already on its way.'));
@@ -277,8 +295,8 @@ export async function render(root, params) {
     h('div.row.between', h('div', h('div.small', 'Love focus'), h('h1', p.name)), h('span.streak', '🔥 ', `${ritualStreak} day ritual streak`)),
     p.feel ? h('p.aff.serif', '“' + p.feel + '”') : h('p.sub', 'Add how you want the relationship to feel.'),
     h('div.row',
-      h('button.btn.primary', { onclick: () => ritual(p, 'am') }, (counts.ritualAm ? '✓ ' : '') + '☀️ Morning ritual'),
-      h('button.btn.primary', { onclick: () => ritual(p, 'pm') }, (counts.ritualPm ? '✓ ' : '') + '🌙 Night ritual'),
+      h('button.btn.primary', { onclick: () => ritual(p, 'am') }, (counts.ritualAm ? '✓ ' : '') + '☀️ Wake-up ritual'),
+      h('button.btn.primary', { onclick: () => ritual(p, 'pm') }, (counts.ritualPm ? '✓ ' : '') + '🌙 Bedtime ritual'),
       h('button.btn', { onclick: () => personEditor(p) }, '✎ Edit')));
 
   let body;
@@ -315,13 +333,16 @@ export async function render(root, params) {
     const set = async (k, v) => { p[k] = v; await db.put(p); };
     const prompts = (w) => (p.prompts?.[w]?.length ? p.prompts[w] : RITUAL_PROMPTS[w]).map(x => fill(x, p));
     body = [h('div.grid.two',
-      ['am', 'pm'].map(w => h('div.card', h('div.row.between', h('h2', w === 'am' ? '☀️ Morning' : '🌙 Night'), h('span.tag' + (counts[w === 'am' ? 'ritualAm' : 'ritualPm'] ? '.ok' : ''), counts[w === 'am' ? 'ritualAm' : 'ritualPm'] ? 'Done today' : 'Not yet')),
-        h('ol.small', h('li', `Breathe ${Math.round((p.settle || 60) / 60 * 10) / 10} min with ${p.tone ? p.tone + ' Hz' : 'silence'} and your intention`), h('li', `${Math.min(affs.length, w === 'am' ? 8 : 6)} affirmations, read aloud`), texts.length ? h('li', `Read ${Math.min(4, texts.length)} messages from ${p.name}`) : null, h('li', 'One-line journal prompt')),
+      ['am', 'pm'].map(w => h('div.card', h('div.row.between', h('h2', w === 'am' ? '☀️ Wake-up' : '🌙 Bedtime'), h('span.tag' + (counts[w === 'am' ? 'ritualAm' : 'ritualPm'] ? '.ok' : ''), counts[w === 'am' ? 'ritualAm' : 'ritualPm'] ? 'Done today' : 'Not yet')),
+        h('ol.small', h('li', `Breathe ${Math.round((p.settle || 60) / 60 * 10) / 10} min with ${tonesOf(p).length ? tonesOf(p).join(', ') + ' Hz' : 'silence'} and your intention`), h('li', `${Math.min(affs.length, w === 'am' ? 8 : 6)} affirmations, read aloud`), texts.length ? h('li', `Read ${Math.min(4, texts.length)} messages from ${p.name}`) : null, h('li', 'One-line journal prompt')),
         h('p.small', h('b', 'Prompts: '), prompts(w).join(' · ')),
         h('button.btn.primary', { onclick: () => ritual(p, w) }, '▶ Start')))),
     h('div.card', h('h2', 'Settings'),
       h('label.field', h('span.lbl', 'Breathing at the start (seconds): ', h('b', { id: 'settle-out' }, p.settle || 60)), h('input', { type: 'range', min: 20, max: 300, step: 10, value: p.settle || 60, oninput: e => { document.getElementById('settle-out').textContent = e.target.value; }, onchange: e => set('settle', +e.target.value) })),
       h('label.field', h('span.lbl', 'Seconds per affirmation: ', h('b', { id: 'secs-out2' }, p.secs || 9)), h('input', { type: 'range', min: 5, max: 20, step: 1, value: p.secs || 9, oninput: e => { document.getElementById('secs-out2').textContent = e.target.value; }, onchange: e => set('secs', +e.target.value) })),
+      h('label.field', h('span.lbl', 'Tones (tap to turn on or off, they play in this order)'),
+        h('div.freqs', SOLFEGGIO.map(x => h('button.freq' + (tonesOf(p).includes(x.hz) ? '.on' : ''), { type: 'button', onclick: async () => { const cur = tonesOf(p); p.tones = cur.includes(x.hz) ? cur.filter(v => v !== x.hz) : [...cur, x.hz]; p.tone = p.tones[0] || 0; await db.put(p); refresh(); } }, h('b', x.hz + ' Hz'), h('span', x.name))))),
+      h('label.field', h('span.lbl', 'Switch tone every (seconds): ', h('b', { id: 'tsecs-out' }, p.toneSecs || 45)), h('input', { type: 'range', min: 20, max: 180, step: 5, value: p.toneSecs || 45, oninput: e => { document.getElementById('tsecs-out').textContent = e.target.value; }, onchange: e => set('toneSecs', +e.target.value) })),
       h('label.field', h('span.lbl', 'Tone volume'), h('input', { type: 'range', min: 0.02, max: 0.5, step: 0.01, value: p.toneVol || DEFAULTS.toneVol, onchange: e => set('toneVol', +e.target.value) })),
       h('label.row', h('input', { type: 'checkbox', checked: p.voice !== false, onchange: e => set('voice', e.target.checked) }), ' Read affirmations aloud (uses your voice from Settings)')),
     journal.some(j => j.person === p.id) ? h('div.card', h('h2', 'Recent ritual journal'), journal.filter(j => j.person === p.id).slice(0, 5).map(j => h('div.list-item', h('div.body', h('span.small', fmtDate(j.created)), h('div.journal-entry', j.text))))) : null];
