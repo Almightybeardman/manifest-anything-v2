@@ -4,6 +4,7 @@ import { AREAS, areaOf } from '../data.js';
 import { openStage, speak, stopSpeaking, canSpeak } from '../stage.js';
 import { refresh } from '../app.js';
 import { getAiOn, prepare } from '../tts.js';
+import { voiceLabel, shouldOfferAi, offerAiVoice } from '../ai-offer.js';
 
 let filter = 'all';
 
@@ -25,6 +26,7 @@ function editor(aff = {}) {
 export async function practice(list) {
   if (!list.length) return toast('Add an affirmation first');
   const settings = await db.kv.get('affirmSettings', { secs: 8, voice: false });
+  if (settings.voice && await shouldOfferAi().catch(() => false)) await offerAiVoice();
   const deck = shuffle(list);
   let i = 0, timer = null, paused = false, logged = false, again = false, prep = null;
   const warm = async () => { if (!prep && settings.voice && await getAiOn()) { prep = prepare(deck.map(a => a.text)); prep.done.catch(() => { }); } };
@@ -32,10 +34,13 @@ export async function practice(list) {
   const stage = openStage({ onClose: () => { clearTimeout(timer); prep?.cancel(); if (again) return; if (location.hash.includes('practice')) location.hash = '#/affirm'; else refresh(); } });
   const text = h('div.big-text.serif');
   const counter = h('div.small');
+  const vLabel = h('div.small');
+  const showVoice = async () => { vLabel.textContent = settings.voice ? '🔊 ' + await voiceLabel() : ''; };
+  showVoice();
   const breath = h('div.breath');
   const pauseBtn = h('button.btn', { onclick: () => { paused = !paused; pauseBtn.textContent = paused ? '▶ Resume' : '⏸ Pause'; if (paused) { clearTimeout(timer); stopSpeaking(); } else show(); } }, '⏸ Pause');
-  const voiceBtn = h('button.btn', { onclick: async () => { settings.voice = !settings.voice; await db.kv.set('affirmSettings', settings); warm(); voiceBtn.textContent = settings.voice ? '🔊 Voice on' : '🔇 Voice off'; if (!settings.voice) stopSpeaking(); } }, settings.voice ? '🔊 Voice on' : '🔇 Voice off');
-  stage.el.append(h('div.top', counter, h('div.small', 'Breathe with the circle. Say each line out loud and mean it.')), breath, text,
+  const voiceBtn = h('button.btn', { onclick: async () => { settings.voice = !settings.voice; await db.kv.set('affirmSettings', settings); warm(); showVoice(); if (settings.voice && !paused) { clearTimeout(timer); show(); } voiceBtn.textContent = settings.voice ? '🔊 Voice on' : '🔇 Voice off'; if (!settings.voice) stopSpeaking(); } }, settings.voice ? '🔊 Voice on' : '🔇 Voice off');
+  stage.el.append(h('div.top', counter, h('div.small', 'Breathe with the circle. Say each line out loud and mean it.'), vLabel), breath, text,
     h('div.controls', h('button.btn', { onclick: () => step(-1) }, '‹ Back'), pauseBtn, voiceBtn, h('button.btn.primary', { onclick: () => step(1) }, 'Next ›')));
   stage.el.addEventListener('stagekey', e => { if (e.detail === 'ArrowRight' || e.detail === ' ') step(1); if (e.detail === 'ArrowLeft') step(-1); });
 
@@ -55,7 +60,7 @@ export async function practice(list) {
     const t = h('div', '“' + a.text + '”'); t.style.animation = 'rise .6s';
     text.replaceChildren(t);
     const at = i;
-    if (settings.voice) await speak(a.text);
+    if (settings.voice) { await speak(a.text); showVoice(); warm(); }
     if (stage.closed || paused || at !== i) return;
     clearTimeout(timer);
     timer = setTimeout(() => step(1), (settings.voice ? Math.max(3, settings.secs - 4) : settings.secs) * 1000);

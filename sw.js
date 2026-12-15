@@ -3,7 +3,7 @@ const VERSION = 'v1.4.1';
 const CACHE = 'manifest-' + VERSION;
 const TTS_CACHE = 'manifest-tts-v1'; // AI voice files: large and unchanging, so kept across app updates
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/db.js', 'js/ui.js', 'js/data.js', 'js/stage.js', 'js/sync.js', 'js/audio-engine.js', 'js/tts.js', 'js/tts-worker.js',
+  'js/app.js', 'js/db.js', 'js/ui.js', 'js/data.js', 'js/stage.js', 'js/sync.js', 'js/audio-engine.js', 'js/tts.js', 'js/tts-worker.js', 'js/ai-offer.js',
   ...['today', 'affirm', 'audio', 'vision', 'focus', 'intentions', 'visualize', 'journal', 'habits', 'insights', 'research', 'settings'].map(v => `js/views/${v}.js`),
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

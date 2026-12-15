@@ -1,6 +1,8 @@
 import { h, pick } from '../ui.js';
 import { db, activityDays, streakFrom, todayKey } from '../db.js';
 import { DEFAULT_RITUAL, QUOTES, areaOf } from '../data.js';
+import { shouldOfferAi, offerAiVoice } from '../ai-offer.js';
+import { refresh } from '../app.js';
 import { phone } from './focus.js';
 
 function dayIndex() { const d = new Date(); return Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5); }
@@ -30,12 +32,17 @@ export async function render(root) {
   const today = todayKey();
   const habitsDone = habits.filter(hb => hb.log?.[today]).length;
 
+  const offerVoice = await shouldOfferAi({ ignoreDismissed: false }).catch(() => false);
+
   root.append(
     h('div.hero',
       h('div.row.between', h('div', h('div.small', new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })), h('h1', `${greet}${name ? ', ' + name : ''}`)),
         h('span.streak', '🔥 ', `${streak} day${streak === 1 ? '' : 's'}`)),
       aff ? h('p.aff.serif', '“' + aff.text + '”') : h('p.aff.serif', pick(QUOTES)),
       h('div.row', h('a.btn.primary', { href: '#/affirm/practice' }, '▶ Practise affirmations'), h('a.btn', { href: '#/audio' }, '🎧 Play audio'))),
+
+    offerVoice ? h('div.card.glow', h('h2', '✨ Get a lifelike voice'), h('p.sub', 'This browser only has robotic computer voices. Switch on the app\'s built-in AI voice for affirmations and guided sessions. Free, one-time download.'),
+      h('button.btn.primary', { onclick: async () => { await offerAiVoice(); refresh(); } }, 'Turn on lifelike voice')) : null,
 
     focus
       ? h('div.card.gold', h('div.small', 'Focus intention'), h('h2', `${areaOf(focus.area).icon} ${focus.title}`),

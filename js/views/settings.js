@@ -106,7 +106,7 @@ export async function render(root) {
       h('div.row', h('button.btn.primary', { onclick: preview }, '▶ Preview'), h('button.btn', { onclick: stopSpeaking }, 'Stop')),
       h('p.small', { style: { marginTop: '10px' } }, `Running in ${browser} · ${count} voice${count === 1 ? '' : 's'} found · using ${using ? `${using.name} (${voiceQuality(using)})` : 'the device default'}`),
       hasNatural ? h('p.small', `✓ This device has a natural-sounding voice (${best.name}).`)
-        : h('div.card.gold', { style: { margin: '12px 0 0' } }, h('b', '⚠️ No natural voice is available here, so speech will sound robotic'),
+        : h('div.card.gold', { style: { margin: '12px 0 0' } }, h('b', aiCard ? '⚠️ This browser only has robotic voices. Use the AI voice above for lifelike speech.' : '⚠️ No natural voice is available here, so speech will sound robotic'),
           ios ? h('p', 'Open the iPhone Settings app → Accessibility → Read & Speak (called Spoken Content on older iOS) → Voices → English. Pick a voice such as Ava, Zoe or Evan and download its Premium or Enhanced version. Then fully close and reopen this app and it will be chosen automatically.')
             : isEdge ? h('p', 'Microsoft\'s "Natural" voices load over the internet. Check your connection, then close and reopen the app. They will appear in the list above.')
               : isWin ? h('div', h('p', `${browser} only offers Windows' older voices. Microsoft Edge includes free neural voices (Ava, Andrew, Aria, Jenny, marked "Natural") that sound close to a real person. Open the app in Edge, then install it from there.`),
@@ -152,6 +152,6 @@ export async function render(root) {
 
     h('div.card', h('h2', 'Danger zone'),
       h('button.btn.danger', { onclick: async () => { if (await confirmBox('Erase everything on this device? Synced data in your repository is not touched.', 'Erase')) { await db.clearAll(); location.hash = '#/today'; location.reload(); } } }, 'Erase all data on this device')),
-    h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything · v1.3'),
+    h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything · v1.4'),
   );
 }
