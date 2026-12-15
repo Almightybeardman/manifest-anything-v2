@@ -7,6 +7,7 @@ const ROUTES = [
   { id: 'today', label: 'Today', icon: '🌙', mob: true },
   { id: 'affirm', label: 'Affirm', icon: '💬', mob: true },
   { id: 'audio', label: 'Audio', icon: '🎧', mob: true },
+  { id: 'sleep', label: 'Sleep', icon: '😴', mob: true },
   { id: 'vision', label: 'Vision', icon: '🖼️', mob: true },
   { id: 'focus', label: 'Love focus', icon: '💞' },
   { id: 'intentions', label: 'Intentions', icon: '🧭' },
@@ -24,6 +25,7 @@ const loaders = {
   today: () => import('./views/today.js'),
   affirm: () => import('./views/affirm.js'),
   audio: () => import('./views/audio.js'),
+  sleep: () => import('./views/sleep.js'),
   vision: () => import('./views/vision.js'),
   focus: () => import('./views/focus.js'),
   intentions: () => import('./views/intentions.js'),
@@ -95,6 +97,6 @@ window.addEventListener('hashchange', route);
     navigator.serviceWorker.register('sw.js').catch(() => { });
     // When a new version takes over, reload once so the update shows straight away
     let reloaded = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded && !document.querySelector('.modal-back, .stage') && !window.manifestAudioPlaying?.()) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded && !document.querySelector('.modal-back, .stage') && !window.manifestAudioPlaying?.() && !window.manifestSleepPlaying?.()) { reloaded = true; location.reload(); } });
   }
 })();
