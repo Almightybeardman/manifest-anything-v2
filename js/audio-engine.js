@@ -20,14 +20,14 @@ export const BINAURAL = [
   { hz: 18, name: 'Beta', use: 'Alert, active' },
   { hz: 40, name: 'Gamma', use: 'Sharp focus' },
 ];
-export const BEDS = [['none', 'None'], ['brown', 'Brown noise'], ['pink', 'Pink noise'], ['white', 'White noise'], ['rain', 'Soft rain'], ['ocean', 'Ocean waves']];
+export const BEDS = [['none', 'None'], ['brown', 'Brown noise'], ['pink', 'Pink noise'], ['white', 'White noise'], ['rain', 'Soft rain'], ['ocean', 'Ocean waves'], ['fan', 'Fan']];
 export const VOICE_LEVELS = [['clear', 'Clear', 0.9], ['soft', 'Soft', 0.3], ['whisper', 'Whisper', 0.09], ['subliminal', 'Subliminal', 0.022]];
 export const DEFAULT_CONFIG = { tone: 528, toneVol: 0.35, beat: 0, beatVol: 0.3, bed: 'brown', bedVol: 0.5, voiceLevel: 'soft', gap: 3, clips: 'all' };
 
 const SR = 32000;
 
-function noiseBuffer(ctx, type, secs) {
-  const n = SR * secs, fade = SR * 2, buf = ctx.createBuffer(2, n, SR);
+export function noiseBuffer(ctx, type, secs, sr = SR) {
+  const n = sr * secs, fade = sr * 2, buf = ctx.createBuffer(2, n, sr);
   for (let ch = 0; ch < 2; ch++) {
     const raw = new Float32Array(n + fade);
     let b0 = 0, b1 = 0, b2 = 0, last = 0;
@@ -37,16 +37,20 @@ function noiseBuffer(ctx, type, secs) {
       else if (type === 'brown' || type === 'ocean') { last = (last + 0.02 * w) / 1.02; raw[i] = last * 3.2; }
       else { b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.96300 * b1 + w * 0.2965164; b2 = 0.57000 * b2 + w * 1.0526913; raw[i] = (b0 + b1 + b2 + w * 0.1848) * 0.16; }
     }
+    if (type === 'fan') { // low, steady whoosh: pink noise with the hiss taken off, plus a faint motor hum added below
+      let lp = 0, lp2 = 0; for (let i = 0; i < raw.length; i++) { lp += 0.09 * (raw[i] - lp); lp2 += 0.09 * (lp - lp2); raw[i] = lp2 * 5.5 + lp * 0.6; }
+    }
     if (type === 'rain') { let p = 0; for (let i = 0; i < raw.length; i++) { const x = raw[i]; raw[i] = (x - p) * 1.6 + x * 0.35; p = x; } } // brighten pink noise
     const out = buf.getChannelData(ch);
     for (let i = 0; i < n; i++) out[i] = raw[i];
     for (let i = 0; i < fade; i++) { const t = i / fade; out[i] = raw[i] * Math.sqrt(t) + raw[n + i] * Math.sqrt(1 - t); } // seamless loop
+    if (type === 'fan') { const turns = Math.round(secs * 2.5), hum = 110; for (let i = 0; i < n; i++) { out[i] = out[i] * (1 + 0.07 * Math.sin(2 * Math.PI * turns * i / n + ch)) + 0.012 * Math.sin(2 * Math.PI * hum * i / sr); } }
     if (type === 'ocean') { const waves = Math.max(1, Math.round(secs / 9)); for (let i = 0; i < n; i++) { const s = 0.5 - 0.5 * Math.cos(2 * Math.PI * waves * i / n + ch * 0.6); out[i] *= 0.25 + 0.75 * s * s; } }
   }
   return buf;
 }
 
-async function decode(ctx, blob) {
+export async function decode(ctx, blob) {
   const ab = await blob.arrayBuffer();
   return await new Promise((res, rej) => { const p = ctx.decodeAudioData(ab, res, rej); if (p?.catch) p.catch(rej); });
 }

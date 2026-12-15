@@ -11,6 +11,7 @@ const player = { audio: null, url: null, blob: null, endAt: 0, timer: null, key:
 function stop() {
   player.audio?.pause(); clearInterval(player.timer); player.timer = null; player.endAt = 0;
 }
+window.addEventListener('manifest-sleep-start', stop); // sleep mode takes over the speakers
 
 function recordModal(suggest = '') {
   let rec = null, tick;
