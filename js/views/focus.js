@@ -59,6 +59,7 @@ function personEditor(p = {}) {
     h('p.small', 'Write in the first person and the present tense, about how you feel and who you are being.'),
     form([
       { name: 'name', label: 'Their name', placeholder: 'Name' },
+      { name: 'display', label: 'Name as it shows on your phone', placeholder: 'First Last', hint: 'Used on the message notifications on your board.' },
       { name: 'feel', label: 'How the relationship feels', type: 'textarea', rows: 3, placeholder: 'I feel loved, chosen and completely at ease with…', hint: 'This becomes your intention statement at the top of the page.' },
       { name: 'love', label: 'What I love about them', type: 'textarea', rows: 3, placeholder: 'Her laugh, how she…' },
       { name: 'vision', label: 'What it looks like when it is real', type: 'textarea', rows: 3, placeholder: 'We text every day, we…' },
@@ -154,13 +155,17 @@ function startTone(list, vol) {
   };
 }
 
-const bubble = (t, name) => h('div.bubble', h('div', t.caption), t.time ? h('span.bt', t.time) : null);
-export function phone(p, texts, { onAdd, onEdit, limit } = {}) {
-  const list = limit ? texts.slice(0, limit) : texts;
-  return h('div.phone',
-    h('div.phone-head', h('div.avatar', (p.name || '?')[0].toUpperCase()), h('div', h('b', p.name), h('div.small', 'iMessage')), h('span.tag.viz', '✨ Visualization')),
-    h('div.thread', list.length ? list.map(t => onEdit ? h('div', { onclick: () => onEdit(t), style: { cursor: 'pointer' } }, bubble(t)) : bubble(t)) : h('p.small', { style: { textAlign: 'center' } }, 'No messages yet.')),
-    onAdd ? h('div.row', { style: { justifyContent: 'center', marginTop: '8px' } }, h('button.btn.sm', { onclick: onAdd }, '＋ Message')) : null);
+const shownName = p => p.display || p.name || '';
+const initials = n => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
+// One iPhone-style message notification
+export const notif = (t, p) => h('div.notif',
+  h('div.n-av', initials(shownName(p)), h('i')),
+  h('div.n-body', h('div.n-top', h('b', shownName(p)), h('span', t.time ? `Today, ${t.time}` : 'now')), h('div.n-text', t.caption)));
+export function phone(p, texts, { onAdd, onEdit, bg } = {}) {
+  return h('div.notifs', { style: bg ? { backgroundImage: `linear-gradient(rgba(0,0,0,.25), rgba(0,0,0,.45)), url("${bg}")` } : {} },
+    h('div.n-head', h('span.n-title', 'Messages'), h('span.tag.vz', '✨ Visualization')),
+    h('div.thread', texts.length ? texts.map(t => onEdit ? h('div', { onclick: () => onEdit(t), style: { cursor: 'pointer' } }, notif(t, p)) : notif(t, p)) : h('p.small', { style: { textAlign: 'center' } }, 'No messages yet.')),
+    onAdd ? h('div.row', { style: { justifyContent: 'center', marginTop: '10px' } }, h('button.btn.sm', { onclick: onAdd }, '＋ Message')) : null);
 }
 
 // ---------- Ritual player ----------
@@ -201,7 +206,7 @@ async function ritual(p, when) {
       const shown = shuffle(texts).slice(0, 4);
       const ph = phone(p, []); const thread = ph.querySelector('.thread'); thread.replaceChildren();
       body.replaceChildren(h('div.small', { style: { marginBottom: '10px' } }, 'Read them like they just arrived. Feel it.'), ph);
-      for (const t of byTime(shown)) { if (stage.closed) return 0; thread.append(bubble(t)); await new Promise(r => setTimeout(r, 2200)); }
+      for (const t of byTime(shown)) { if (stage.closed) return 0; thread.append(notif(t, p)); await new Promise(r => setTimeout(r, 2200)); }
       return 8;
     }] : []),
     async () => {
@@ -324,7 +329,7 @@ export async function render(root, params) {
       h('button.btn', { onclick: () => imgPick.click() }, '＋ Photos'), h('button.btn', { onclick: () => wordEditor(p) }, '＋ Word'), h('button.btn', { onclick: () => textEditor(p) }, '＋ Message'),
       !texts.length ? h('button.btn', { onclick: async () => { for (const [caption, time] of STARTER_TEXTS) await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time }); refresh(); } }, '✨ Add starter messages') : null,
       viz.length ? h('button.btn.primary', { onclick: () => boardShow(p, viz, urls) }, '▶ Focus') : null),
-    h('div.grid.two', h('div', phone(p, texts, { onAdd: () => textEditor(p), onEdit: t => textEditor(p, t) })),
+    h('div.grid.two', h('div', phone(p, texts, { onAdd: () => textEditor(p), onEdit: t => textEditor(p, t), bg: photo && urls[photo.id] })),
       h('div', other.length ? h('div.board.board-2', other.map(it => it.type === 'word' ? h('div.pin.word.serif', { onclick: () => wordEditor(p, it) }, it.caption)
         : h('div.pin', { onclick: async () => { if (await confirmBox('Remove this photo?')) { await db.blob.del(it.blobKey); await db.del(it.id); refresh(); } } }, urls[it.id] ? h('img', { src: urls[it.id], alt: '', loading: 'lazy' }) : h('div.small', { style: { padding: '30px 10px' } }, 'Syncing…'))))
         : empty('🖼️', 'Add photos and words', 'Photos of the two of you, places you will go, words for how it feels.'))),

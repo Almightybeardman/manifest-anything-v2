@@ -1,6 +1,7 @@
 import { h, pick } from '../ui.js';
 import { db, activityDays, streakFrom, todayKey } from '../db.js';
 import { DEFAULT_RITUAL, QUOTES, areaOf } from '../data.js';
+import { phone } from './focus.js';
 
 function dayIndex() { const d = new Date(); return Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5); }
 
@@ -49,7 +50,7 @@ export async function render(root) {
       const t = texts.length ? texts[dayIndex() % texts.length] : null;
       return h('div.card.gold', h('div.row.between', h('h2', `💞 ${p.name}`), h('span.tag' + (counts.ritualAm && counts.ritualPm ? '.ok' : ''), `${(counts.ritualAm ? 1 : 0) + (counts.ritualPm ? 1 : 0)}/2 rituals`)),
         p.feel ? h('p.serif', '“' + p.feel + '”') : null,
-        t ? h('div.phone', { style: { margin: '10px 0' } }, h('div.thread', h('div.bubble', h('div', t.caption), h('span.bt', `${p.name} · ${t.time || ''}`))), h('div.small', { style: { marginTop: '6px' } }, '✨ Visualization')) : null,
+        t ? h('div', { style: { margin: '10px 0' } }, phone(p, [t])) : null,
         h('div.row', h('a.btn.sm' + (counts.ritualAm ? '' : '.primary'), { href: `#/focus/${p.id}/am` }, (counts.ritualAm ? '✓ ' : '') + '☀️ Wake-up ritual'),
           h('a.btn.sm' + (counts.ritualPm || !counts.ritualAm ? '' : '.primary'), { href: `#/focus/${p.id}/pm` }, (counts.ritualPm ? '✓ ' : '') + '🌙 Bedtime ritual'),
           h('a.btn.sm', { href: `#/focus/${p.id}` }, 'Open')));
