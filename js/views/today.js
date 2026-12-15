@@ -5,8 +5,8 @@ import { DEFAULT_RITUAL, QUOTES, areaOf } from '../data.js';
 function dayIndex() { const d = new Date(); return Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5); }
 
 export async function render(root) {
-  const [name, affs, intentions, days, habits] = await Promise.all([
-    db.kv.get('name', ''), db.all('affirmation'), db.all('intention'), activityDays(), db.all('habit'),
+  const [name, affs, intentions, days, habits, people, viz] = await Promise.all([
+    db.kv.get('name', ''), db.all('affirmation'), db.all('intention'), activityDays(), db.all('habit'), db.all('person'), db.all('vision'),
   ]);
   const hr = new Date().getHours();
   const greet = hr < 5 ? 'Still up' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
@@ -43,6 +43,17 @@ export async function render(root) {
         h('div.row', h('a.btn.sm', { href: '#/intentions' }, 'Open intentions'), h('a.btn.sm', { href: '#/visualize' }, 'Visualise it')))
       : h('div.card.gold', h('h2', 'Start with one clear intention'), h('p.sub', 'Name what you want, why you want it, the obstacle inside you, and your if-then plan. Everything else in the app builds on it.'),
         h('a.btn.primary', { href: '#/intentions/new' }, '＋ Set my first intention')),
+
+    ...people.map(p => {
+      const texts = viz.filter(v => v.person === p.id && v.type === 'text');
+      const t = texts.length ? texts[dayIndex() % texts.length] : null;
+      return h('div.card.gold', h('div.row.between', h('h2', `💞 ${p.name}`), h('span.tag' + (counts.ritualAm && counts.ritualPm ? '.ok' : ''), `${(counts.ritualAm ? 1 : 0) + (counts.ritualPm ? 1 : 0)}/2 rituals`)),
+        p.feel ? h('p.serif', '“' + p.feel + '”') : null,
+        t ? h('div.phone', { style: { margin: '10px 0' } }, h('div.thread', h('div.bubble', h('div', t.caption), h('span.bt', `${p.name} · ${t.time || ''}`))), h('div.small', { style: { marginTop: '6px' } }, '✨ Visualization')) : null,
+        h('div.row', h('a.btn.sm' + (counts.ritualAm ? '' : '.primary'), { href: `#/focus/${p.id}/am` }, (counts.ritualAm ? '✓ ' : '') + '☀️ Morning ritual'),
+          h('a.btn.sm' + (counts.ritualPm || hr < 17 ? '' : '.primary'), { href: `#/focus/${p.id}/pm` }, (counts.ritualPm ? '✓ ' : '') + '🌙 Night ritual'),
+          h('a.btn.sm', { href: `#/focus/${p.id}` }, 'Open')));
+    }),
 
     h('div.grid.two', ritual(hr < 15 ? '☀️ Morning practice' : '☀️ Morning practice', DEFAULT_RITUAL.morning), ritual('🌙 Evening practice', DEFAULT_RITUAL.evening)),
 

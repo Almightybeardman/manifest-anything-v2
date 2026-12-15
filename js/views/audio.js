@@ -40,7 +40,8 @@ function recordModal(suggest = '') {
 async function aiClipsModal(tone) {
   const affs = await db.all('affirmation');
   const have = new Set((await db.all('recording')).filter(r => r.ai).map(r => r.label));
-  const groups = [['fav', '★ Favourites', affs.filter(a => a.fav)], ...(tone ? [['set', `${tone} Hz set`, affs.filter(a => a.set === tone)]] : []), ['all', 'All affirmations', affs]].filter(g => g[2].length);
+  const people = await db.all('person');
+  const groups = [...people.map(p => ['p-' + p.id, `💞 ${p.name}`, affs.filter(a => a.person === p.id)]), ['fav', '★ Favourites', affs.filter(a => a.fav)], ...(tone ? [['set', `${tone} Hz set`, affs.filter(a => a.set === tone)]] : []), ['all', 'All affirmations', affs]].filter(g => g[2].length);
   if (!groups.length) return toast('Add some affirmations first');
   const ready = await aiDownloaded();
   modal(c => {

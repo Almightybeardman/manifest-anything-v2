@@ -1,10 +1,10 @@
 // Offline support: serve from cache first, refresh the cache in the background.
-const VERSION = 'v1.0.0';
+const VERSION = 'v1.4.0';
 const CACHE = 'manifest-' + VERSION;
 const TTS_CACHE = 'manifest-tts-v1'; // AI voice files: large and unchanging, so kept across app updates
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/db.js', 'js/ui.js', 'js/data.js', 'js/stage.js', 'js/sync.js', 'js/audio-engine.js', 'js/tts.js', 'js/tts-worker.js',
-  ...['today', 'affirm', 'audio', 'vision', 'intentions', 'visualize', 'journal', 'habits', 'insights', 'research', 'settings'].map(v => `js/views/${v}.js`),
+  ...['today', 'affirm', 'audio', 'vision', 'focus', 'intentions', 'visualize', 'journal', 'habits', 'insights', 'research', 'settings'].map(v => `js/views/${v}.js`),
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
