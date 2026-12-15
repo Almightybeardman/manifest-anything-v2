@@ -8,6 +8,7 @@ const ROUTES = [
   { id: 'affirm', label: 'Affirm', icon: '💬', mob: true },
   { id: 'audio', label: 'Audio', icon: '🎧', mob: true },
   { id: 'vision', label: 'Vision', icon: '🖼️', mob: true },
+  { id: 'focus', label: 'Love focus', icon: '💞' },
   { id: 'intentions', label: 'Intentions', icon: '🧭' },
   { id: 'visualize', label: 'Visualise', icon: '👁️' },
   { id: 'journal', label: 'Journal', icon: '📓' },
@@ -17,13 +18,14 @@ const ROUTES = [
   { id: 'settings', label: 'Settings', icon: '⚙️' },
   { id: 'more', label: 'More', icon: '☰', mobOnly: true },
 ];
-const MORE = ['intentions', 'visualize', 'journal', 'habits', 'insights', 'research', 'settings'];
+const MORE = ['focus', 'intentions', 'visualize', 'journal', 'habits', 'insights', 'research', 'settings'];
 
 const loaders = {
   today: () => import('./views/today.js'),
   affirm: () => import('./views/affirm.js'),
   audio: () => import('./views/audio.js'),
   vision: () => import('./views/vision.js'),
+  focus: () => import('./views/focus.js'),
   intentions: () => import('./views/intentions.js'),
   visualize: () => import('./views/visualize.js'),
   journal: () => import('./views/journal.js'),
