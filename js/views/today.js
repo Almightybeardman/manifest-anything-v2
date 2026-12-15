@@ -3,7 +3,7 @@ import { db, activityDays, streakFrom, todayKey } from '../db.js';
 import { DEFAULT_RITUAL, QUOTES, areaOf } from '../data.js';
 import { shouldOfferAi, offerAiVoice } from '../ai-offer.js';
 import { refresh } from '../app.js';
-import { phone } from './focus.js';
+import { phone, liveOrder } from './focus.js';
 
 function dayIndex() { const d = new Date(); return Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5); }
 
@@ -53,8 +53,9 @@ export async function render(root) {
         h('a.btn.primary', { href: '#/intentions/new' }, '＋ Set my first intention')),
 
     ...people.map(p => {
-      const texts = viz.filter(v => v.person === p.id && v.type === 'text');
-      const t = texts.length ? texts[dayIndex() % texts.length] : null;
+      const texts = viz.filter(v => v.person === p.id && v.type === 'text' && v.from !== 'me');
+      // Live: show the message that arrived most recently. Otherwise rotate one a day.
+      const t = !texts.length ? null : p.live !== false ? liveOrder(texts).pop() : texts[dayIndex() % texts.length];
       return h('div.card.gold', h('div.row.between', h('h2', `💞 ${p.name}`), h('span.tag' + (counts.ritualAm && counts.ritualPm ? '.ok' : ''), `${(counts.ritualAm ? 1 : 0) + (counts.ritualPm ? 1 : 0)}/2 rituals`)),
         p.feel ? h('p.serif', '“' + p.feel + '”') : null,
         t ? h('div', { style: { margin: '10px 0' } }, phone(p, [t])) : null,
