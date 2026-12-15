@@ -138,12 +138,15 @@ export async function importPack(file, existing) {
   const prev = existing.find(x => x.name.toLowerCase() === pack.person.name.toLowerCase());
   const p = await db.put({ ...DEFAULTS, ...(prev || {}), kind: 'person', ...pack.person, prompts: pack.prompts || prev?.prompts });
   const affs = new Set((await db.all('affirmation')).filter(a => a.person === p.id).map(a => a.text));
+  // A pack can replace the earlier set of messages instead of adding to it
+  if (pack.replaceTexts) for (const v of await db.all('vision')) if (v.person === p.id && v.type === 'text') await db.del(v.id);
   const viz = new Set((await db.all('vision')).filter(v => v.person === p.id).map(v => v.caption));
   let n = 0;
   // Large sets: star only the first dozen so Today and the general practice stay short
   const many = (pack.affirmations || []).length > 20;
   for (const [i, text] of (pack.affirmations || []).entries()) if (!affs.has(text)) { await db.put({ kind: 'affirmation', area: 'love', fav: !many || i < 12, person: p.id, text }); n++; }
-  for (const t of pack.texts || []) { const [caption, time, from] = Array.isArray(t) ? t : [t.text, t.time, t.from]; if (!viz.has(caption)) { await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time: time || '', from: from === 'me' ? 'me' : 'them' }); n++; } }
+  const base = Date.now(); // explicit, increasing timestamps keep same-minute messages in the order written
+  for (const [i, t] of (pack.texts || []).entries()) { const [caption, time, from] = Array.isArray(t) ? t : [t.text, t.time, t.from]; if (pack.replaceTexts || !viz.has(caption)) { await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time: time || '', from: from === 'me' ? 'me' : 'them', created: base + i }); n++; } }
   for (const w of pack.words || []) if (!viz.has(w)) { await db.put({ kind: 'vision', type: 'word', area: 'love', person: p.id, caption: w }); n++; }
   const signs = new Set((await db.all('sign')).filter(x => x.person === p.id).map(x => x.text));
   for (const sg of pack.signs || []) if (sg?.text && !signs.has(sg.text)) { await db.put({ kind: 'sign', person: p.id, text: sg.text, date: sg.date || todayKey() }); n++; }
