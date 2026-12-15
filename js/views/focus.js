@@ -10,6 +10,22 @@ import { refresh } from '../app.js';
 
 const mins = t => { const m = /(\d{1,2}):(\d{2})\s*([ap])?/i.exec(t || ''); if (!m) return 9999; let hh = +m[1]; if (m[3]) { hh %= 12; if (m[3].toLowerCase() === 'p') hh += 12; } return hh * 60 + +m[2]; };
 const byTime = list => [...list].sort((a, b) => mins(a.time) - mins(b.time) || (a.created || 0) - (b.created || 0));
+const hers = list => list.filter(t => t.from !== 'me');
+// Live timeline: each message "arrives" at its clock time. Returns oldest first, covering the last 24 hours,
+// with _today (arrived today), _ago (minutes since it arrived) and _label.
+export function liveOrder(list, now = new Date()) {
+  const cur = now.getHours() * 60 + now.getMinutes();
+  return list.map(t => { const m = mins(t.time), timed = m !== 9999, today = timed && m <= cur; const ago = !timed ? 3000 : today ? cur - m : cur + 1440 - m;
+    return { ...t, _today: today, _ago: ago, _label: !timed ? '' : ago < 2 ? 'now' : `${today ? 'Today' : 'Yesterday'}, ${t.time}` }; })
+    .sort((a, b) => b._ago - a._ago || (a.created || 0) - (b.created || 0));
+}
+// Milliseconds until the next message is due (null when none have a time)
+export function nextArrival(list, now = new Date()) {
+  const cur = now.getHours() * 60 + now.getMinutes(); let best = null;
+  for (const t of list) { const m = mins(t.time); if (m === 9999) continue; const d = m > cur ? m - cur : m + 1440 - cur; if (best === null || d < best) best = d; }
+  return best === null ? null : best * 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 500;
+}
+const staticOrder = list => byTime(list).map(t => ({ ...t, _today: true, _ago: 999, _label: t.time ? `Today, ${t.time}` : '' }));
 const fill = (s, p) => String(s || '').replaceAll('{name}', p.name || 'them');
 
 export const PERSON_AFFIRMATIONS = [
@@ -83,11 +99,12 @@ function affEditor(p, a = {}) {
 }
 
 function textEditor(p, t = {}) {
-  modal(c => h('div', h('h2', t.id ? 'Edit message' : `A message from ${p.name}`),
+  modal(c => h('div', h('h2', t.id ? 'Edit message' : 'Add a message'),
     h('p.small', 'Write it the way they would text you. It shows on your board as a visualization.'),
     form([
       { name: 'caption', label: 'Message', type: 'textarea', rows: 3, placeholder: 'Good morning ☀️ thinking about you' },
-      { name: 'time', label: 'Time shown', placeholder: '8:02 AM' },
+      { name: 'time', label: 'Time it arrives', placeholder: '8:02 AM', hint: 'With Live on, the message shows up on your board at this time each day.' },
+      { name: 'from', label: 'Sent by', type: 'select', options: [{ value: 'them', label: p.name }, { value: 'me', label: 'Me (my reply, shown in the conversation view)' }], default: 'them' },
     ], t, {
       onSubmit: async d => { if (!d.caption) return toast('Write the message first'); await db.put({ area: 'love', ...t, kind: 'vision', type: 'text', person: p.id, ...d }); c(); refresh(); },
       extra: t.id ? h('button.btn.danger.sm', { type: 'button', onclick: async () => { await db.del(t.id); c(); refresh(); } }, '🗑 Remove') : null,
@@ -126,7 +143,7 @@ export async function importPack(file, existing) {
   // Large sets: star only the first dozen so Today and the general practice stay short
   const many = (pack.affirmations || []).length > 20;
   for (const [i, text] of (pack.affirmations || []).entries()) if (!affs.has(text)) { await db.put({ kind: 'affirmation', area: 'love', fav: !many || i < 12, person: p.id, text }); n++; }
-  for (const t of pack.texts || []) { const [caption, time] = Array.isArray(t) ? t : [t.text, t.time]; if (!viz.has(caption)) { await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time: time || '' }); n++; } }
+  for (const t of pack.texts || []) { const [caption, time, from] = Array.isArray(t) ? t : [t.text, t.time, t.from]; if (!viz.has(caption)) { await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time: time || '', from: from === 'me' ? 'me' : 'them' }); n++; } }
   for (const w of pack.words || []) if (!viz.has(w)) { await db.put({ kind: 'vision', type: 'word', area: 'love', person: p.id, caption: w }); n++; }
   const signs = new Set((await db.all('sign')).filter(x => x.person === p.id).map(x => x.text));
   for (const sg of pack.signs || []) if (sg?.text && !signs.has(sg.text)) { await db.put({ kind: 'sign', person: p.id, text: sg.text, date: sg.date || todayKey() }); n++; }
@@ -162,7 +179,7 @@ const initials = n => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].t
 // One iPhone-style message notification
 export const notif = (t, p) => h('div.notif',
   h('div.n-av', initials(shownName(p)), h('i')),
-  h('div.n-body', h('div.n-top', h('b', shownName(p)), h('span', t.time ? `Today, ${t.time}` : 'now')), h('div.n-text', t.caption)));
+  h('div.n-body', h('div.n-top', h('b', shownName(p)), h('span', t._label ?? (t.time ? `Today, ${t.time}` : 'now'))), h('div.n-text', t.caption)));
 export function phone(p, texts, { onAdd, onEdit, bg } = {}) {
   return h('div.notifs', { style: bg ? { backgroundImage: `linear-gradient(rgba(0,0,0,.25), rgba(0,0,0,.45)), url("${bg}")` } : {} },
     h('div.n-head', h('span.n-title', 'Messages'), h('span.tag.vz', '✨ Visualization')),
@@ -170,10 +187,30 @@ export function phone(p, texts, { onAdd, onEdit, bg } = {}) {
     onAdd ? h('div.row', { style: { justifyContent: 'center', marginTop: '10px' } }, h('button.btn.sm', { onclick: onAdd }, '＋ Message')) : null);
 }
 
+// iMessage-style conversation. `list` is oldest first (from liveOrder or staticOrder).
+export function chat(p, list, { onAdd, onEdit, typing } = {}) {
+  const rows = []; let prev = null;
+  for (const t of list) {
+    const gap = !prev || prev._today !== t._today || Math.abs((prev._ago ?? 0) - (t._ago ?? 0)) >= 60;
+    if (gap && t.time) rows.push(h('div.c-time', h('b', t._today === false ? 'Yesterday' : 'Today'), ' ' + t.time));
+    const b = h('div.c-msg.' + (t.from === 'me' ? 'me' : 'them') + (prev && prev.from === t.from && !gap ? '.join' : ''), t.caption);
+    if (onEdit) { b.style.cursor = 'pointer'; b.onclick = () => onEdit(t); }
+    rows.push(b); prev = t;
+  }
+  if (prev?.from === 'me') rows.push(h('div.c-delivered', 'Delivered'));
+  if (typing) rows.push(h('div.c-msg.them.c-typing', h('i'), h('i'), h('i')));
+  const thread = h('div.c-thread', rows.length ? rows : h('p.small', { style: { textAlign: 'center' } }, 'No messages yet.'));
+  setTimeout(() => { thread.scrollTop = thread.scrollHeight; }, 0);
+  return h('div.chat',
+    h('div.c-head', h('span.c-back', '‹'), h('div.c-who', h('div.n-av', initials(shownName(p))), h('span', shownName(p), ' ›')), h('span.tag.vz', '✨ Visualization')),
+    thread,
+    h('div.c-bar', { onclick: onAdd || null, style: onAdd ? { cursor: 'pointer' } : {} }, h('span.c-plus', '+'), h('span.c-input', onAdd ? 'Add a message…' : 'iMessage')));
+}
+
 // ---------- Ritual player ----------
 async function ritual(p, when) {
   const affs = (await db.all('affirmation')).filter(a => a.person === p.id);
-  const texts = byTime((await db.all('vision')).filter(v => v.person === p.id && v.type === 'text'));
+  const texts = byTime(hers((await db.all('vision')).filter(v => v.person === p.id && v.type === 'text')));
   const prompts = (p.prompts?.[when]?.length ? p.prompts[when] : RITUAL_PROMPTS[when]).map(x => fill(x, p));
   const deck = shuffle(affs).slice(0, when === 'am' ? 8 : 6);
   const settle = p.settle || DEFAULTS.settle, secs = p.secs || DEFAULTS.secs;
@@ -242,7 +279,7 @@ async function ritual(p, when) {
 // ---------- Focus slideshow ----------
 async function boardShow(p, items, urls) {
   const affs = (await db.all('affirmation')).filter(a => a.person === p.id);
-  const deck = shuffle(items); if (!deck.length) return;
+  const deck = shuffle(items.filter(x => x.from !== 'me')); if (!deck.length) return;
   let i = 0, timer;
   const stage = openStage({ onClose: () => clearInterval(timer) });
   const box = h('div', { style: { maxWidth: '760px', width: '100%' } });
@@ -268,7 +305,7 @@ async function addImages(p, files) {
   if (n) { toast(`Added ${n} photo${n > 1 ? 's' : ''}`); refresh(); }
 }
 
-let tab = 'intention';
+let tab = 'intention', boardView = 'notifs';
 
 export async function render(root, params) {
   const people = (await db.all('person')).reverse();
@@ -292,6 +329,21 @@ export async function render(root, params) {
   const urls = {};
   for (const it of viz) if (it.blobKey) { const b = await db.blob.get(it.blobKey); if (b) urls[it.id] = blobUrl(it.blobKey, b); }
   const photo = viz.find(v => v.type === 'image' && urls[v.id]);
+  const live = p.live !== false;
+  const SOON = 5 * 60000;
+  // Live timeline: re-render when the next message is due, and announce it
+  const nextMs = live && tab === 'board' ? nextArrival(texts) : null;
+  let liveTimer = null;
+  if (nextMs !== null) {
+    const fire = () => {
+      if (document.querySelector('.modal-back, .stage')) { liveTimer = setTimeout(fire, 20000); return; }
+      const fresh = liveOrder(texts).filter(t => t._ago < 2).pop();
+      const y = window.scrollY;
+      refresh().then(() => { window.scrollTo(0, y); if (fresh && fresh.from !== 'me') toast(`💬 ${shownName(p)}: ${fresh.caption}`, 4500); });
+    };
+    // Wake up five minutes early as well, so the typing dots can show before a message lands
+    liveTimer = setTimeout(fire, nextMs > SOON + 1000 ? nextMs - SOON : nextMs);
+  }
   let ritualStreak = 0; { const d = new Date(); if (!(days[todayKey(d)]?.ritualAm || days[todayKey(d)]?.ritualPm)) d.setDate(d.getDate() - 1); while (days[todayKey(d)]?.ritualAm || days[todayKey(d)]?.ritualPm) { ritualStreak++; d.setDate(d.getDate() - 1); } }
 
   const imgPick = h('input', { type: 'file', accept: 'image/*', multiple: true, style: { display: 'none' }, onchange: e => addImages(p, [...e.target.files]) });
@@ -328,11 +380,17 @@ export async function render(root, params) {
     h('p.small', 'For an audio track: in the Audio studio, tap ✨ AI voice and pick "💞 ' + p.name + '" to turn these into spoken clips over your frequency, at any level down to subliminal.')];
   } else if (tab === 'board') {
     const other = viz.filter(v => v.type !== 'text');
+    const ordered = live ? liveOrder(texts) : staticOrder(texts);
     body = [imgPick, h('div.row', { style: { marginBottom: '12px' } },
       h('button.btn', { onclick: () => imgPick.click() }, '＋ Photos'), h('button.btn', { onclick: () => wordEditor(p) }, '＋ Word'), h('button.btn', { onclick: () => textEditor(p) }, '＋ Message'),
-      !texts.length ? h('button.btn', { onclick: async () => { for (const [caption, time] of STARTER_TEXTS) await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time }); refresh(); } }, '✨ Add starter messages') : null,
+      !texts.length ? h('button.btn', { onclick: async () => { for (const [caption, time] of STARTER_TEXTS) await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time, from: 'them' }); refresh(); } }, '✨ Add starter messages') : null,
       viz.length ? h('button.btn.primary', { onclick: () => boardShow(p, viz, urls) }, '▶ Focus') : null),
-    h('div.grid.two', h('div', phone(p, texts, { onAdd: () => textEditor(p), onEdit: t => textEditor(p, t), bg: photo && urls[photo.id] })),
+    h('div.chips', [['notifs', '🔔 Notifications'], ['chat', '💬 Conversation']].map(([id, label]) => h('button.chip' + (boardView === id ? '.on' : ''), { onclick: () => { boardView = id; refresh(); } }, label)),
+      h('button.chip' + (live ? '.on' : ''), { title: 'Messages arrive at their real times through the day', onclick: async () => { p.live = !live; await db.put(p); refresh(); } }, live ? '🕒 Live: on' : '🕒 Live: off')),
+    live && nextMs !== null ? h('p.small', { style: { marginTop: '-4px' } }, 'Live: each message arrives at its own time. The board updates by itself while it is open.') : null,
+    h('div.grid.two', h('div', boardView === 'chat'
+      ? chat(p, ordered, { onAdd: () => textEditor(p), onEdit: t => textEditor(p, t), typing: live && nextMs !== null && nextMs <= SOON && liveOrder(texts).find(t => t._ago < 3000)?.from !== 'me' })
+      : phone(p, hers(ordered).reverse(), { onAdd: () => textEditor(p), onEdit: t => textEditor(p, t), bg: photo && urls[photo.id] })),
       h('div', other.length ? h('div.board.board-2', other.map(it => it.type === 'word' ? h('div.pin.word.serif', { onclick: () => wordEditor(p, it) }, it.caption)
         : h('div.pin', { onclick: async () => { if (await confirmBox('Remove this photo?')) { await db.blob.del(it.blobKey); await db.del(it.id); refresh(); } } }, urls[it.id] ? h('img', { src: urls[it.id], alt: '', loading: 'lazy' }) : h('div.small', { style: { padding: '30px 10px' } }, 'Syncing…'))))
         : empty('🖼️', 'Add photos and words', 'Photos of the two of you, places you will go, words for how it feels.'))),
@@ -342,7 +400,7 @@ export async function render(root, params) {
     const prompts = (w) => (p.prompts?.[w]?.length ? p.prompts[w] : RITUAL_PROMPTS[w]).map(x => fill(x, p));
     body = [h('div.grid.two',
       ['am', 'pm'].map(w => h('div.card', h('div.row.between', h('h2', w === 'am' ? '☀️ Wake-up' : '🌙 Bedtime'), h('span.tag' + (counts[w === 'am' ? 'ritualAm' : 'ritualPm'] ? '.ok' : ''), counts[w === 'am' ? 'ritualAm' : 'ritualPm'] ? 'Done today' : 'Not yet')),
-        h('ol.small', h('li', `Breathe ${Math.round((p.settle || 60) / 60 * 10) / 10} min with ${tonesOf(p).length ? tonesOf(p).join(', ') + ' Hz' : 'silence'} and your intention`), h('li', `${Math.min(affs.length, w === 'am' ? 8 : 6)} affirmations, read aloud`), texts.length ? h('li', `Read ${Math.min(4, texts.length)} messages from ${p.name}`) : null, h('li', 'One-line journal prompt')),
+        h('ol.small', h('li', `Breathe ${Math.round((p.settle || 60) / 60 * 10) / 10} min with ${tonesOf(p).length ? tonesOf(p).join(', ') + ' Hz' : 'silence'} and your intention`), h('li', `${Math.min(affs.length, w === 'am' ? 8 : 6)} affirmations, read aloud`), hers(texts).length ? h('li', `Read ${Math.min(4, hers(texts).length)} messages from ${p.name}`) : null, h('li', 'One-line journal prompt')),
         h('p.small', h('b', 'Prompts: '), prompts(w).join(' · ')),
         h('button.btn.primary', { onclick: () => ritual(p, w) }, '▶ Start')))),
     h('div.card', h('h2', 'Settings'),
@@ -366,4 +424,5 @@ export async function render(root, params) {
     hero,
     h('div.chips', TABS.map(([id, label]) => h('button.chip' + (tab === id ? '.on' : ''), { onclick: () => { tab = id; refresh(); } }, label))),
     body);
+  return () => clearTimeout(liveTimer);
 }

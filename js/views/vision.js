@@ -52,7 +52,7 @@ async function slideshow(items, urls) {
 }
 
 export async function render(root) {
-  const items = await db.all('vision');
+  const items = (await db.all('vision')).filter(v => v.from !== 'me');
   const people = await db.all('person');
   const urls = {};
   for (const it of items) if (it.blobKey) { const b = await db.blob.get(it.blobKey); if (b) urls[it.id] = blobUrl(it.blobKey, b); }
