@@ -123,7 +123,9 @@ export async function importPack(file, existing) {
   const affs = new Set((await db.all('affirmation')).filter(a => a.person === p.id).map(a => a.text));
   const viz = new Set((await db.all('vision')).filter(v => v.person === p.id).map(v => v.caption));
   let n = 0;
-  for (const text of pack.affirmations || []) if (!affs.has(text)) { await db.put({ kind: 'affirmation', area: 'love', fav: true, person: p.id, text }); n++; }
+  // Large sets: star only the first dozen so Today and the general practice stay short
+  const many = (pack.affirmations || []).length > 20;
+  for (const [i, text] of (pack.affirmations || []).entries()) if (!affs.has(text)) { await db.put({ kind: 'affirmation', area: 'love', fav: !many || i < 12, person: p.id, text }); n++; }
   for (const t of pack.texts || []) { const [caption, time] = Array.isArray(t) ? t : [t.text, t.time]; if (!viz.has(caption)) { await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time: time || '' }); n++; } }
   for (const w of pack.words || []) if (!viz.has(w)) { await db.put({ kind: 'vision', type: 'word', area: 'love', person: p.id, caption: w }); n++; }
   const signs = new Set((await db.all('sign')).filter(x => x.person === p.id).map(x => x.text));
@@ -313,7 +315,8 @@ export async function render(root, params) {
         'Pair the feeling with one small, kind action toward the relationship each day.')];
   } else if (tab === 'affirm') {
     body = [h('div.row', { style: { marginBottom: '12px' } },
-      h('button.btn.primary', { onclick: () => affs.length ? practice(affs) : toast('Add some first') }, '▶ Practise'),
+      h('button.btn.primary', { onclick: () => affs.length ? practice(shuffle(affs).slice(0, 15)) : toast('Add some first') }, affs.length > 15 ? '▶ Practise 15' : '▶ Practise'),
+      affs.length > 15 ? h('button.btn', { onclick: () => practice(affs) }, `▶ All ${affs.length}`) : null,
       h('button.btn', { onclick: () => affEditor(p) }, '＋ New'),
       h('button.btn', { onclick: async () => { const have = new Set(affs.map(a => a.text)); let n = 0; for (const t of PERSON_AFFIRMATIONS) { const text = fill(t, p); if (!have.has(text)) { await db.put({ kind: 'affirmation', area: 'love', fav: true, person: p.id, text }); n++; } } toast(n ? `Added ${n} affirmations` : 'Already added'); refresh(); } }, '✨ Add starter set'),
       h('a.btn', { href: '#/audio' }, '🎧 Make audio track')),
