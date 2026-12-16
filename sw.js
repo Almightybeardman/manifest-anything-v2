@@ -1,12 +1,13 @@
 // Offline support: serve from cache first, refresh the cache in the background.
-const VERSION = 'v1.5.0';
+const VERSION = 'v1.6.0';
 const CACHE = 'manifest-' + VERSION;
 const TTS_CACHE = 'manifest-tts-v1'; // AI voice files: large and unchanging, so kept across app updates
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/db.js', 'js/ui.js', 'js/data.js', 'js/stage.js', 'js/sync.js', 'js/audio-engine.js', 'js/tts.js', 'js/tts-worker.js', 'js/ai-offer.js',
   ...['today', 'affirm', 'audio', 'vision', 'focus', 'intentions', 'visualize', 'journal', 'habits', 'insights', 'research', 'settings'].map(v => `js/views/${v}.js`),
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
-  'css/sleep.css', 'js/sleep-engine.js', 'js/views/sleep.js'];
+  'css/sleep.css', 'js/sleep-engine.js', 'js/views/sleep.js',
+  'css/goals.css', 'js/views/goal-kit.js', 'js/views/trader.js', 'js/views/quit.js'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== TTS_CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

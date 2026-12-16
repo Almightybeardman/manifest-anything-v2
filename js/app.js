@@ -10,6 +10,8 @@ const ROUTES = [
   { id: 'sleep', label: 'Sleep', icon: '😴', mob: true },
   { id: 'vision', label: 'Vision', icon: '🖼️', mob: true },
   { id: 'focus', label: 'Love focus', icon: '💞' },
+  { id: 'trader', label: 'Trader focus', icon: '🎯' },
+  { id: 'quit', label: 'Quit nicotine', icon: '🚭' },
   { id: 'intentions', label: 'Intentions', icon: '🧭' },
   { id: 'visualize', label: 'Visualise', icon: '👁️' },
   { id: 'journal', label: 'Journal', icon: '📓' },
@@ -19,7 +21,7 @@ const ROUTES = [
   { id: 'settings', label: 'Settings', icon: '⚙️' },
   { id: 'more', label: 'More', icon: '☰', mobOnly: true },
 ];
-const MORE = ['focus', 'intentions', 'visualize', 'journal', 'habits', 'insights', 'research', 'settings'];
+const MORE = ['focus', 'trader', 'quit', 'intentions', 'visualize', 'journal', 'habits', 'insights', 'research', 'settings'];
 
 const loaders = {
   today: () => import('./views/today.js'),
@@ -28,6 +30,8 @@ const loaders = {
   sleep: () => import('./views/sleep.js'),
   vision: () => import('./views/vision.js'),
   focus: () => import('./views/focus.js'),
+  trader: () => import('./views/trader.js'),
+  quit: () => import('./views/quit.js'),
   intentions: () => import('./views/intentions.js'),
   visualize: () => import('./views/visualize.js'),
   journal: () => import('./views/journal.js'),
