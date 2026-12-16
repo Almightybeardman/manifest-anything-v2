@@ -10,6 +10,8 @@ A personal manifestation practice app for iPhone and Windows. One codebase, inst
 | Affirm | Affirmation library by life area, favourites, full-screen breathing practice with optional voice |
 | Audio | Track builder: solfeggio tone (174 to 963 Hz, 432 Hz or custom), binaural beat, noise bed, and your own recorded voice from clear down to subliminal level. Plays with the screen locked and can be saved as a WAV file |
 | Vision | Vision board with images and words, plus a full-screen focus slideshow |
+| Trader focus | Identity affirmations, pre-market check-in and post-session review, written trading rules with a pre-trade checklist, trade journal comparing plan-followed vs plan-broken results, and a two-minute tilt reset |
+| Quit nicotine | Live nicotine-free streak, money saved, health milestones, craving SOS (five-minute wave timer with reasons and coping steps), daily check-in, reasons, affirmations, craving log and free support lines |
 | Intentions | Goals written with WOOP: wish, outcome, obstacle, if-then plan |
 | Visualise | Guided, narrated sessions: breathing, WOOP, process rehearsal, living in the end, best possible self |
 | Journal | Gratitude, scripting, best possible self, 3-6-9 writing, evidence and wins |
