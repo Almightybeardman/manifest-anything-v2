@@ -1,4 +1,5 @@
-// Renders a seamless looping track (tone + binaural beat + noise bed + your voice)
+import { renderMusic, trackById, cycleSecs } from './music-engine.js';
+// Renders a seamless looping track (music + tone + binaural beat + noise bed + your voice)
 // to a WAV file, so it can play through a normal <audio> element. That keeps it
 // playing with the screen locked on iPhone, which live Web Audio does not.
 export const SOLFEGGIO = [
@@ -22,9 +23,9 @@ export const BINAURAL = [
 ];
 export const BEDS = [['none', 'None'], ['brown', 'Brown noise'], ['pink', 'Pink noise'], ['white', 'White noise'], ['rain', 'Soft rain'], ['ocean', 'Ocean waves'], ['fan', 'Fan']];
 export const VOICE_LEVELS = [['clear', 'Clear', 0.9], ['soft', 'Soft', 0.3], ['whisper', 'Whisper', 0.09], ['subliminal', 'Subliminal', 0.022]];
-export const DEFAULT_CONFIG = { tone: 528, toneVol: 0.35, beat: 0, beatVol: 0.3, bed: 'brown', bedVol: 0.5, voiceLevel: 'soft', gap: 3, clips: 'all' };
+export const DEFAULT_CONFIG = { music: 'open-heart', musicVol: 0.6, tone: 528, toneVol: 0.35, beat: 0, beatVol: 0.3, bed: 'brown', bedVol: 0.5, voiceLevel: 'soft', gap: 3, clips: 'all' };
 
-const SR = 32000;
+const SR = 24000; // plenty for voice and music, and keeps long tracks small enough for a phone
 
 export function noiseBuffer(ctx, type, secs, sr = SR) {
   const n = sr * secs, fade = sr * 2, buf = ctx.createBuffer(2, n, sr);
@@ -55,20 +56,47 @@ export async function decode(ctx, blob) {
   return await new Promise((res, rej) => { const p = ctx.decodeAudioData(ab, res, rej); if (p?.catch) p.catch(rej); });
 }
 
-// cfg: see DEFAULT_CONFIG. clips: array of Blobs (voice recordings). Returns { blob, secs }.
-export async function renderTrack(cfg, clipBlobs = []) {
+// cfg: see DEFAULT_CONFIG. clips: one entry per affirmation, each a Blob or an
+// array of sentence Blobs (spoken one after another). Returns { blob, secs }.
+// A longer session just loops this track, so it holds as much voice as fits in
+// MAX_VOICE seconds. At subliminal level three quiet streams overlap, the way
+// subliminal tracks are usually layered, so three times as many lines fit.
+const MAX_VOICE = 360;
+export async function renderTrack(cfg, clipBlobs = [], onStep = () => { }) {
   const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   const probe = new AC(2, SR, SR);
-  const clips = [];
-  for (const b of clipBlobs) { try { clips.push(await decode(probe, b)); } catch (e) { console.warn('decode failed', e); } }
+  const items = [];
+  for (const entry of clipBlobs) {
+    const bufs = [];
+    for (const b of [].concat(entry)) { try { bufs.push(await decode(probe, b)); } catch (e) { console.warn('decode failed', e); } }
+    if (bufs.length) items.push(bufs);
+  }
+  const itemLen = bufs => bufs.reduce((n, b) => n + b.duration, 0) + (bufs.length - 1) * 0.4;
   const gap = Math.max(0.5, +cfg.gap || 3);
-  let voiceLen = clips.reduce((n, c) => n + c.duration + gap, 0);
-  let usable = clips;
-  if (voiceLen > 240) { usable = []; voiceLen = 0; for (const c of clips) { if (voiceLen + c.duration + gap > 240) break; usable.push(c); voiceLen += c.duration + gap; } }
-  const secs = Math.max(60, Math.ceil(voiceLen / 2) * 2); // even number so half-Hz values still loop cleanly
+  const streams = cfg.voiceLevel === 'subliminal' && items.length > 5 ? 3 : 1;
+  const lanes = [...Array(streams)].map(() => ({ list: [], len: 0 }));
+  let used = 0;
+  for (const it of items) { // deal lines into the shortest stream until the loop is full
+    const lane = lanes.reduce((a, b) => (b.len < a.len ? b : a)), d = itemLen(it) + gap;
+    if (lane.len + d > MAX_VOICE) break;
+    lane.list.push(it); lane.len += d; used++;
+  }
+  const voiceLen = Math.max(0, ...lanes.map(l => l.len));
+  const track = cfg.music && cfg.music !== 'none' ? trackById(cfg.music) : null;
+  // with music on, the loop is at least a few minutes so the music has room to move
+  let secs = Math.max(cfg.minSecs || (track ? 150 : 60), Math.ceil(voiceLen / 2) * 2);
+  if (track) secs = Math.ceil(secs / cycleSecs(track) - 0.01) * cycleSecs(track); // whole passes of the chords
+  secs = Math.ceil(secs / 2) * 2; // even number so half-Hz values still loop cleanly
+  let music = null;
+  if (track) { onStep('Composing the music…'); music = await renderMusic(track.id, secs, SR); }
+  onStep('Mixing your track…');
   const ctx = new AC(2, SR * secs, SR);
   const master = ctx.createGain(); master.gain.value = 0.9; master.connect(ctx.destination);
 
+  if (music) {
+    const buf = ctx.createBuffer(2, music.L.length, SR); buf.copyToChannel(music.L, 0); buf.copyToChannel(music.R, 1);
+    const src = ctx.createBufferSource(), g = ctx.createGain(); src.buffer = buf; g.gain.value = (cfg.musicVol ?? 0.6) * 1.1; src.connect(g); g.connect(master); src.start(0);
+  }
   if (cfg.tone) {
     const g = ctx.createGain(); g.gain.value = cfg.toneVol * 0.28; g.connect(master);
     // gentle swell so a pure tone is not fatiguing; whole number of cycles keeps the loop seamless
@@ -87,14 +115,23 @@ export async function renderTrack(cfg, clipBlobs = []) {
   if (cfg.bed && cfg.bed !== 'none') {
     const src = ctx.createBufferSource(), g = ctx.createGain(); src.buffer = noiseBuffer(ctx, cfg.bed, secs); g.gain.value = cfg.bedVol * 0.9; src.connect(g); g.connect(master); src.start(0);
   }
-  if (usable.length) {
+  if (used) {
     const level = VOICE_LEVELS.find(v => v[0] === cfg.voiceLevel)?.[2] ?? 0.3;
-    const g = ctx.createGain(); g.gain.value = level; g.connect(master);
-    const spare = (secs - voiceLen) / usable.length; let t = gap / 2;
-    for (const c of usable) { const s = ctx.createBufferSource(); s.buffer = c; s.connect(g); s.start(t); t += c.duration + gap + spare; }
+    lanes.forEach((lane, li) => {
+      if (!lane.list.length) return;
+      // a short list repeats so the voice carries on through a long music loop
+      let list = lane.list, len = lane.len;
+      while (len * 2 <= secs && list.length < 400) { list = [...list, ...lane.list]; len += lane.len; }
+      const g = ctx.createGain(), p = ctx.createStereoPanner(); g.gain.value = level * (streams > 1 ? 0.8 : 1); p.pan.value = streams > 1 ? [0, -0.45, 0.45][li] : 0; g.connect(p); p.connect(master);
+      const spare = Math.max(0, secs - len) / list.length; let t = gap / 2 + li * (gap + 1.7);
+      for (const it of list) {
+        let at = t; for (const b of it) { if (at + b.duration > secs) break; const s = ctx.createBufferSource(); s.buffer = b; s.connect(g); s.start(at); at += b.duration + 0.4; }
+        t += itemLen(it) + gap + spare;
+      }
+    });
   }
   const rendered = await ctx.startRendering();
-  return { blob: wav(rendered), secs, voiceCount: usable.length, skipped: clips.length - usable.length };
+  return { blob: wav(rendered), secs, voiceCount: used, skipped: items.length - used, streams };
 }
 
 function wav(buf) {

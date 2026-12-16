@@ -1,17 +1,110 @@
-import { h, modal, toast, confirmBox, pageHeader, tip, fmtTime } from '../ui.js';
+import { h, modal, toast, confirmBox, pageHeader, tip, fmtTime, shuffle } from '../ui.js';
 import { db, uid, logActivity } from '../db.js';
 import { SOLFEGGIO, BINAURAL, BEDS, VOICE_LEVELS, DEFAULT_CONFIG, renderTrack, startRecording } from '../audio-engine.js';
+import { TRACKS, trackById } from '../music-engine.js';
 import { refresh } from '../app.js';
-import { aiSupported, aiDownloaded, aiLoaded, loadAi, getClip, sentences, MODEL_MB } from '../tts.js';
+import { aiSupported, aiDownloaded, aiLoaded, loadAi, getClip, hasClip, sentences, MODEL_MB } from '../tts.js';
 
-// Player state lives at module level so audio keeps playing while you use other screens.
-window.manifestAudioPlaying = () => !!(player.audio && !player.audio.paused && player.endAt !== -1 && player.url);
-const player = { audio: null, url: null, blob: null, endAt: 0, timer: null, key: '', logged: false };
+// ---- Player: one <audio> element at module level, so sound keeps going while you
+// use other screens and with the iPhone locked. A track is a seamless loop that
+// plays natively on repeat (audio.loop), so even if iOS pauses the page's
+// JavaScript the loop keeps playing; the session timer catches up when it runs.
+const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+export const SESSIONS = [[10, '10 min'], [20, '20 min'], [30, '30 min'], [60, '1 hr'], [120, '2 hrs'], [180, '3 hrs'], [0, '∞ Until I stop']];
+const player = { audio: null, url: null, blob: null, endAt: 0, timer: null, key: '', title: '', listeners: new Set() };
+window.manifestAudioPlaying = () => isPlaying();
+export const isPlaying = () => !!(player.audio && !player.audio.paused && player.url && player.audio.src === player.url);
+export const nowPlaying = () => (isPlaying() ? player.title : '');
+export const savedTrack = () => player.blob && { blob: player.blob, url: player.url };
+const notify = msg => player.listeners.forEach(fn => fn(msg));
+export function onPlayer(fn) { player.listeners.add(fn); return () => player.listeners.delete(fn); }
+export function timeLeft() { return player.endAt ? Math.max(0, (player.endAt - Date.now()) / 1000) : null; }
 
-function stop() {
-  player.audio?.pause(); clearInterval(player.timer); player.timer = null; player.endAt = 0;
+export function stop(msg = 'Stopped') {
+  if (!player.audio) return;
+  player.audio.pause(); clearInterval(player.timer); player.timer = null; player.endAt = 0;
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none';
+  notify(msg);
 }
-window.addEventListener('manifest-sleep-start', stop); // sleep mode takes over the speakers
+window.addEventListener('manifest-sleep-start', () => stop()); // sleep mode takes over the speakers
+const checkEnd = () => { if (player.endAt && Date.now() >= player.endAt && isPlaying()) stop('Session complete'); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkEnd(); });
+
+// Call first thing inside a tap: iOS only lets an element that started in a tap play later
+export function unlock() {
+  if (!player.audio) { player.audio = new Audio(); player.audio.setAttribute('playsinline', ''); player.audio.preload = 'auto'; }
+  player.audio.loop = true;
+  if (!isPlaying()) { player.audio.src = SILENT; player.audio.play().catch(() => { }); }
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // keeps playing with the ring switch on silent
+}
+export function setSession(mins) {
+  db.kv.set('audioSession', mins);
+  if (isPlaying()) { player.endAt = mins ? Date.now() + mins * 60000 : 0; notify(); }
+}
+// Builds (or reuses) a track and plays it on repeat for the session length.
+export async function playTrack(cfg, items, { key, title, say = () => { } }) {
+  unlock();
+  let out = null;
+  if (key !== player.key || !player.url) {
+    say('Building your track…');
+    out = await renderTrack(cfg, items, say);
+    if (player.url) URL.revokeObjectURL(player.url);
+    player.blob = out.blob; player.url = URL.createObjectURL(out.blob); player.key = key;
+  }
+  player.title = title;
+  player.audio.loop = true; player.audio.src = player.url; player.audio.currentTime = 0;
+  await player.audio.play();
+  const mins = await db.kv.get('audioSession', 60);
+  player.endAt = mins ? Date.now() + mins * 60000 : 0;
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title, artist: 'Manifest Anything', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+    navigator.mediaSession.setActionHandler('pause', () => stop('Paused'));
+    navigator.mediaSession.setActionHandler('play', () => { player.audio.play(); navigator.mediaSession.playbackState = 'playing'; notify(); });
+    navigator.mediaSession.playbackState = 'playing';
+  }
+  clearInterval(player.timer); player.timer = setInterval(() => { checkEnd(); notify(); }, 1000);
+  notify(); logActivity('audio').catch(() => { });
+  return out;
+}
+export function statusText() {
+  if (!isPlaying()) return '';
+  const left = timeLeft();
+  return left === null ? `Playing ${player.title} · until you stop` : `Playing ${player.title} · ${left >= 3600 ? `${Math.floor(left / 3600)} h ${Math.round(left % 3600 / 60)} min` : fmtTime(left)} left`;
+}
+export function sessionChips() {
+  const wrap = h('div.chips', { style: { justifyContent: 'center', margin: '6px 0 0', flexWrap: 'wrap' } });
+  db.kv.get('audioSession', 60).then(cur => wrap.replaceChildren(...SESSIONS.map(([m, l]) => h('button.chip' + (cur === m ? '.on' : ''), { type: 'button', onclick: e => { setSession(m); wrap.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); e.target.classList.add('on'); } }, l))));
+  return wrap;
+}
+
+// Spoken AI-voice clips for a list of affirmations: [[sentence Blob, …] per line].
+// Lines spoken before are reused instantly (and sync between devices).
+export async function speakItems(texts, say, limit = 60) {
+  const lines = texts.slice(0, limit), items = [];
+  let missing = 0; for (const t of lines) for (const s of sentences(t)) if (!(await hasClip(s))) missing++;
+  let canMake = false;
+  if (missing && aiSupported()) {
+    try {
+      if (!aiLoaded()) await loadAi(p => say(p.stage === 'starting' ? 'Starting the voice engine…' : `Downloading the AI voice… ${Math.round(p.loaded / 1048576)} of ${MODEL_MB} MB (one time)`));
+      canMake = true;
+    } catch (e) { console.warn(e); toast('The AI voice could not start here, so only lines already spoken are used'); }
+  }
+  let n = 0;
+  for (const t of lines) {
+    n++; if (missing) say(`Preparing the voice… ${n} of ${lines.length}${n === 1 && missing > 20 ? ' (first time only)' : ''}`);
+    const parts = [];
+    for (const s of sentences(t)) { try { const b = await getClip(s, { generate: canMake }); if (b) parts.push(b); } catch (e) { console.warn(e); } }
+    if (parts.length) items.push(parts);
+  }
+  return items;
+}
+// Affirmation groups: one per Love focus person, then favourites, then all
+export async function affirmationGroups() {
+  const affs = await db.all('affirmation'), people = await db.all('person');
+  return [...people.map(p => ({ id: 'p-' + p.id, person: p.id, label: `💞 ${p.name}`, list: affs.filter(a => a.person === p.id).map(a => a.text) })),
+    { id: 'fav', label: '★ Favourites', list: affs.filter(a => a.fav).map(a => a.text) },
+    { id: 'all', label: 'All affirmations', list: affs.map(a => a.text) }].filter(g => g.list.length);
+}
 
 function recordModal(suggest = '') {
   let rec = null, tick;
@@ -84,12 +177,10 @@ async function importAudio(files) {
   toast('Imported'); refresh();
 }
 
-export async function render(root) {
+export async function render(root, params = []) {
   const cfg = { ...DEFAULT_CONFIG, ...(await db.kv.get('audioConfig', {})) };
   const recs = (await db.all('recording')).reverse();
   const mixes = await db.all('mix');
-  const session = await db.kv.get('audioSession', 20);
-  let mins = session;
   const save = () => db.kv.set('audioConfig', cfg);
   const set = (k, v) => { cfg[k] = v; save(); };
 
@@ -125,55 +216,83 @@ export async function render(root) {
   const beds = picks(BEDS.map(([value, name]) => ({ value, name })), 'bed', it => [h('b', { style: { fontSize: '.85rem' } }, it.name)]);
   const levels = picks(VOICE_LEVELS.map(([value, name]) => ({ value, name })), 'voiceLevel', it => [h('b', { style: { fontSize: '.85rem' } }, it.name)]);
 
+  const musics = picks([{ value: 'none', icon: '∅', name: 'No music' }, ...TRACKS.map(t => ({ ...t, value: t.id }))], 'music', it => [h('b', it.icon + ' ' + it.name)]);
+  const musicInfo = h('p.small');
+  const drawMusicInfo = () => { const t = trackById(cfg.music); musicInfo.replaceChildren(t ? t.mood : 'No music. Pick a track to play behind your voice and tone.', ' ', h('a', { href: '#/music' }, 'Listen to the tracks ›')); };
+  musics.onPick(drawMusicInfo); drawMusicInfo();
+
   // --- Player ---
-  const status = h('div.small', player.audio && !player.audio.paused ? 'Playing' : 'Ready');
-  const playBtn = h('button.btn.big.primary', {}, player.audio && !player.audio.paused ? '■ Stop' : '▶ Build & play');
-  const dl = h('button.btn', { disabled: !player.blob, onclick: () => { const a = h('a', { href: player.url, download: 'manifest-track.wav' }); document.body.append(a); a.click(); a.remove(); } }, '⬇ Save track');
-  const showTime = () => { if (!player.audio || player.audio.paused) return; status.textContent = player.endAt ? `Playing · ${fmtTime((player.endAt - Date.now()) / 1000)} left` : 'Playing · until you stop'; };
-  const startTimer = () => { clearInterval(player.timer); player.timer = setInterval(() => { if (player.endAt && Date.now() >= player.endAt) { stop(); status.textContent = 'Session complete'; playBtn.textContent = '▶ Build & play'; } else showTime(); }, 1000); };
-  if (player.audio && !player.audio.paused) startTimer();
+  const status = h('div.small');
+  const playBtn = h('button.btn.big.primary');
+  const dl = h('button.btn', { onclick: () => { const t = savedTrack(); if (!t) return; const a = h('a', { href: t.url, download: 'manifest-track.wav' }); document.body.append(a); a.click(); a.remove(); } }, '⬇ Save track');
+  let busy = false;
+  const paint = msg => {
+    playBtn.textContent = isPlaying() ? '■ Stop' : busy ? 'Building…' : '▶ Build & play'; playBtn.disabled = busy;
+    dl.disabled = !savedTrack();
+    if (msg) status.textContent = msg; else if (isPlaying()) status.textContent = statusText(); else if (!busy) status.textContent ||= 'Ready';
+    quickBtns.forEach(b => { b.disabled = busy; });
+  };
+  const quickBtns = [];
+  const off = onPlayer(paint);
 
   playBtn.onclick = async () => {
-    if (player.audio && !player.audio.paused) { stop(); playBtn.textContent = '▶ Build & play'; status.textContent = 'Stopped'; return; }
+    if (isPlaying()) return stop();
+    unlock();
     const active = recs.filter(r => r.on !== false);
-    if (!cfg.tone && !cfg.beat && cfg.bed === 'none' && !active.length) return toast('Turn on at least one layer');
-    if (cfg.voiceLevel === 'subliminal' && active.length && !cfg.tone && cfg.bed === 'none') toast('Tip: add a noise bed or tone to mask a subliminal voice');
-    // Create/unlock the audio element inside the tap so iOS allows playback after rendering
-    if (!player.audio) {
-      player.audio = new Audio(); player.audio.loop = true;
-      player.audio.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
-      player.audio.play().catch(() => { });
-    }
-    const key = JSON.stringify([cfg, active.map(r => r.blobKey)]);
+    if (!cfg.tone && !cfg.beat && cfg.bed === 'none' && cfg.music === 'none' && !active.length) return toast('Turn on at least one layer');
+    if (cfg.voiceLevel === 'subliminal' && active.length && !cfg.tone && cfg.bed === 'none' && cfg.music === 'none') toast('Tip: add music, a tone or a background sound to mask a subliminal voice');
+    busy = true; paint();
     try {
-      if (key !== player.key || !player.url) {
-        playBtn.disabled = true; status.textContent = 'Building your track…';
-        const blobs = []; for (const r of active) { const b = await db.blob.get(r.blobKey); if (b) blobs.push(b); }
-        const out = await renderTrack(cfg, blobs);
-        if (player.url) URL.revokeObjectURL(player.url);
-        player.blob = out.blob; player.url = URL.createObjectURL(out.blob); player.key = key; player.audio.src = player.url;
-        if (out.skipped) toast(`${out.skipped} recording(s) left out: tracks hold about 4 minutes of voice`);
-      }
-      player.audio.currentTime = 0;
-      await player.audio.play();
-      player.endAt = mins ? Date.now() + mins * 60000 : 0;
-      if ('mediaSession' in navigator) { navigator.mediaSession.metadata = new MediaMetadata({ title: cfg.tone ? `${cfg.tone} Hz manifestation track` : 'Manifestation track', artist: 'Manifest Anything', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] }); navigator.mediaSession.setActionHandler('pause', () => { stop(); }); navigator.mediaSession.setActionHandler('play', () => player.audio.play()); }
-      playBtn.textContent = '■ Stop'; dl.disabled = false; startTimer(); showTime();
-      await logActivity('audio');
+      const blobs = []; for (const r of active) { const b = await db.blob.get(r.blobKey); if (b) blobs.push(b); }
+      const t = trackById(cfg.music);
+      const out = await playTrack(cfg, blobs, { key: JSON.stringify([cfg, active.map(r => r.blobKey)]), title: t ? t.name + (cfg.tone ? ` · ${cfg.tone} Hz` : '') : cfg.tone ? `${cfg.tone} Hz manifestation track` : 'Manifestation track', say: m => { status.textContent = m; } });
+      if (out?.skipped) toast(`${out.voiceCount} recordings fit in one loop. The loop repeats for the whole session.`, 3500);
     } catch (e) { console.error(e); status.textContent = 'Could not build the track: ' + (e?.message || e); }
-    playBtn.disabled = false;
+    busy = false; paint();
   };
+
+  // --- One-tap subliminal from a set of affirmations (e.g. a Love focus person) ---
+  const groups = await affirmationGroups();
+  let quickLevel = await db.kv.get('quickLevel', 'subliminal');
+  const want = params[0] === 'sub' && params[1] ? 'p-' + params[1] : '';
+  const quick = async g => {
+    if (isPlaying()) stop();
+    unlock(); // must happen inside the tap, before any waiting
+    busy = true; paint();
+    try {
+      const limit = quickLevel === 'subliminal' ? 160 : 60;
+      const items = await speakItems(shuffle(g.list), m => { status.textContent = m; }, limit);
+      if (!items.length) { status.textContent = aiSupported() ? 'No spoken lines are ready yet. Try again once the AI voice has downloaded.' : 'This browser cannot run the AI voice. Generate the lines on your computer and sync.'; busy = false; return paint(); }
+      const mix = { ...cfg, voiceLevel: quickLevel, gap: quickLevel === 'subliminal' ? 1.5 : 3 };
+      if (mix.music === 'none' && mix.bed === 'none' && !mix.tone) Object.assign(mix, { music: 'deep-receiving', musicVol: 0.6 });
+      const name = VOICE_LEVELS.find(v => v[0] === quickLevel)?.[1] || '';
+      const out = await playTrack(mix, items, { key: JSON.stringify(['quick', g.id, quickLevel, mix, items.length]), title: `${g.label.replace(/^\S+\s/, '')} · ${name}`, say: m => { status.textContent = m; } });
+      if (out && out.voiceCount < items.length) toast(`${out.voiceCount} of ${items.length} affirmations fit in one loop`, 3500);
+    } catch (e) { console.error(e); status.textContent = 'Could not build the subliminal: ' + (e?.message || e); }
+    busy = false; paint();
+  };
+  const quickCard = groups.length ? h('div.card' + (want ? '.glow' : ''), { id: 'quick-sub' },
+    h('h2', '⚡ One-tap subliminal'),
+    h('p.small', 'Speaks every affirmation in a set with the AI voice and tucks it under the music, tone and background sound you pick below. It loops for the session length above.'),
+    h('div.row', { style: { flexWrap: 'wrap' } }, groups.filter(g => g.id !== 'all' || groups.length === 1).map(g => { const b = h('button.btn' + ((want ? g.id === want : g === groups[0]) ? '.primary' : ''), { onclick: () => quick(g) }, `${g.label} (${g.list.length})`); quickBtns.push(b); return b; })),
+    h('p.small', { style: { marginTop: '10px' } }, 'Voice level'),
+    (() => { const w = h('div.chips'); const draw = () => w.replaceChildren(...VOICE_LEVELS.filter(v => v[0] !== 'clear').reverse().map(([v, l]) => h('button.chip' + (quickLevel === v ? '.on' : ''), { type: 'button', onclick: () => { quickLevel = v; db.kv.set('quickLevel', v); draw(); } }, l))); draw(); return w; })(),
+    h('p.small', 'The first time, each line takes a few seconds to speak. After that it starts in seconds, and the lines sync to your other devices, so you can prepare them on your computer.'))
+    : null;
+  if (want) setTimeout(() => document.getElementById('quick-sub')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
+  paint(statusText() || 'Ready');
 
   const filePick = h('input', { type: 'file', accept: 'audio/*', multiple: true, style: { display: 'none' }, onchange: e => importAudio([...e.target.files]) });
   const previews = new Map();
 
   root.append(filePick,
-    pageHeader('Audio studio', 'Layer a sound frequency, a brainwave beat, a noise bed and your own voice.'),
+    pageHeader('Audio studio', 'Layer music, a sound frequency, a brainwave beat, a background sound and your affirmations.', h('a.btn.sm', { href: '#/music' }, '🎶 Music')),
     h('div.card.glow', { style: { textAlign: 'center' } },
       h('div.row', { style: { justifyContent: 'center' } }, playBtn, dl), h('p', status),
-      h('div.chips', { style: { justifyContent: 'center', margin: '6px 0 0' } }, [[5, '5 min'], [10, '10 min'], [20, '20 min'], [30, '30 min'], [60, '1 hr'], [0, '∞']].map(([m, l]) =>
-        h('button.chip' + (mins === m ? '.on' : ''), { onclick: e => { mins = m; db.kv.set('audioSession', m); e.target.parentNode.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); e.target.classList.add('on'); if (player.audio && !player.audio.paused) { player.endAt = m ? Date.now() + m * 60000 : 0; showTime(); } } }, l))),
-      h('p.small', 'Changes apply the next time you press play. The track keeps playing while you use the rest of the app, and with the screen locked.')),
+      h('p.small', { style: { margin: '8px 0 0' } }, 'How long to play'), sessionChips(),
+      h('p.small', 'Changes apply the next time you press play. The track loops for the whole session, while you use the rest of the app and with the screen locked.')),
+    quickCard,
+    h('div.layer', h('label', '🎶 Music'), musics, musicInfo, slider('musicVol', 'Music volume')),
 
     h('div.layer', h('label', '🎵 Sound frequency'), tones, h('div.row', custom, h('span.small', '40 to 1200 Hz')), toneInfo, slider('toneVol', 'Tone volume')),
     h('div.layer', h('label', '🧠 Binaural beat'), h('p.small', 'Needs headphones. Each ear gets a slightly different tone and your brain hears the difference as a pulse.'), beats, slider('beatVol', 'Beat volume')),
@@ -196,4 +315,5 @@ export async function render(root) {
     tip('Relaxing sound lowers arousal, and a calm, focused state makes affirmations and imagery land better. Binaural beats showed a modest effect on anxiety in a meta-analysis of 22 studies. One small study found 528 Hz music lowered stress markers.',
       'Be clear-eyed about the rest. The meanings attached to solfeggio tones are tradition, not medicine: no tone repairs DNA or heals tissue. And in a controlled test of subliminal self-help tapes, people improved only in what they believed the tape was for, even when the labels were secretly swapped. Belief and attention are doing the work, so use these to set a mood and keep your intention in mind, alongside clear affirmations you can actually hear. Keep the volume comfortable, and skip binaural beats if you have epilepsy.'),
   );
+  return off;
 }
