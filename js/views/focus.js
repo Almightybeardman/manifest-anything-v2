@@ -359,11 +359,11 @@ export async function render(root, params) {
       h('button.btn', { onclick: () => affEditor(p) }, '＋ New'),
       h('button.btn', { onclick: async () => { const have = new Set(affs.map(a => a.text)); let n = 0; for (const t of PERSON_AFFIRMATIONS) { const text = fill(t, p); if (!have.has(text)) { await db.put({ kind: 'affirmation', area: 'love', fav: true, person: p.id, text }); n++; } } toast(n ? `Added ${n} affirmations` : 'Already added'); refresh(); } }, '✨ Add starter set'),
       affs.length ? h('button.btn', { onclick: () => { const fav = affs.filter(a => a.fav), list = fav.length ? fav : affs; recordAff(p, list, Math.max(0, list.findIndex(a => !clips.get(a.id))), clips); } }, '🎙 Record in my voice') : null,
-      h('a.btn', { href: '#/audio' }, '🎧 Make audio track')),
+      h('a.btn', { href: '#/audio/sub/' + p.id }, '🎧 Make subliminal')),
     affs.length ? h('div.card', affs.map(a => affRow(p, a, affs, clips, x => affEditor(p, x))))
       : empty('💬', 'No affirmations yet', 'Add the starter set, or write your own.'),
     h('p.small', 'Tap 🎙 on any line to record it in your own voice. Your recordings play in the ritual and slideshow, and show up in the Audio studio and in Sleep mode under "My recordings".'),
-    h('p.small', 'For an AI voice track: in the Audio studio, tap ✨ AI voice and pick "💞 ' + p.name + '" to turn these into spoken clips over your frequency, at any level down to subliminal.')];
+    h('p.small', 'Tap 🎧 Make subliminal to hear these spoken under music and a tone, at any level from soft to subliminal, for as long as you like.')];
   } else if (tab === 'board') {
     const other = viz.filter(v => v.type !== 'text');
     const ordered = live ? liveOrder(texts) : staticOrder(texts);
