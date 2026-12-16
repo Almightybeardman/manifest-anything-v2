@@ -7,10 +7,11 @@ import { SOLFEGGIO } from '../audio-engine.js';
 import { openStage, speak, stopSpeaking } from '../stage.js';
 import { practice } from './affirm.js';
 import { refresh } from '../app.js';
+import { lockScreen, collage, movie, scriptTab, sceneTab, lettersTab, selfTab, letGo, ownClips, say, affRow, recordAff } from './focus-extras.js';
 
 const mins = t => { const m = /(\d{1,2}):(\d{2})\s*([ap])?/i.exec(t || ''); if (!m) return 9999; let hh = +m[1]; if (m[3]) { hh %= 12; if (m[3].toLowerCase() === 'p') hh += 12; } return hh * 60 + +m[2]; };
-const byTime = list => [...list].sort((a, b) => mins(a.time) - mins(b.time) || (a.created || 0) - (b.created || 0));
-const hers = list => list.filter(t => t.from !== 'me');
+export const byTime = list => [...list].sort((a, b) => mins(a.time) - mins(b.time) || (a.created || 0) - (b.created || 0));
+export const hers = list => list.filter(t => t.from !== 'me');
 // Live timeline: each message "arrives" at its clock time. Returns oldest first, covering the last 24 hours,
 // with _today (arrived today), _ago (minutes since it arrived) and _label.
 export function liveOrder(list, now = new Date()) {
@@ -26,7 +27,7 @@ export function nextArrival(list, now = new Date()) {
   return best === null ? null : best * 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 500;
 }
 const staticOrder = list => byTime(list).map(t => ({ ...t, _today: true, _ago: 999, _label: t.time ? `Today, ${t.time}` : '' }));
-const fill = (s, p) => String(s || '').replaceAll('{name}', p.name || 'them');
+export const fill = (s, p) => String(s || '').replaceAll('{name}', p.name || 'them');
 
 export const PERSON_AFFIRMATIONS = [
   'I am worthy of deep, easy, reciprocated love.',
@@ -136,7 +137,7 @@ export async function importPack(file, existing) {
   try { pack = JSON.parse(await file.text()); } catch { return toast('That file is not a valid pack'); }
   if (!pack?.person?.name) return toast('That file is not a love focus pack');
   const prev = existing.find(x => x.name.toLowerCase() === pack.person.name.toLowerCase());
-  const p = await db.put({ ...DEFAULTS, ...(prev || {}), kind: 'person', ...pack.person, prompts: pack.prompts || prev?.prompts });
+  const p = await db.put({ ...DEFAULTS, ...(prev || {}), kind: 'person', ...pack.person, prompts: pack.prompts || prev?.prompts, scenes: pack.scenes || prev?.scenes, scriptPrompts: pack.scriptPrompts || prev?.scriptPrompts });
   const affs = new Set((await db.all('affirmation')).filter(a => a.person === p.id).map(a => a.text));
   // A pack can replace the earlier set of messages instead of adding to it
   if (pack.replaceTexts) for (const v of await db.all('vision')) if (v.person === p.id && v.type === 'text') await db.del(v.id);
@@ -145,6 +146,7 @@ export async function importPack(file, existing) {
   // Large sets: star only the first dozen so Today and the general practice stay short
   const many = (pack.affirmations || []).length > 20;
   for (const [i, text] of (pack.affirmations || []).entries()) if (!affs.has(text)) { await db.put({ kind: 'affirmation', area: 'love', fav: !many || i < 12, person: p.id, text }); n++; }
+  for (const text of pack.selfAffirmations || []) if (!affs.has(text)) { await db.put({ kind: 'affirmation', area: 'self', fav: false, person: p.id, self: true, text }); n++; }
   const base = Date.now(); // explicit, increasing timestamps keep same-minute messages in the order written
   for (const [i, t] of (pack.texts || []).entries()) { const [caption, time, from] = Array.isArray(t) ? t : [t.text, t.time, t.from]; if (pack.replaceTexts || !viz.has(caption)) { await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time: time || '', from: from === 'me' ? 'me' : 'them', created: base + i }); n++; } }
   for (const w of pack.words || []) if (!viz.has(w)) { await db.put({ kind: 'vision', type: 'word', area: 'love', person: p.id, caption: w }); n++; }
@@ -155,7 +157,7 @@ export async function importPack(file, existing) {
 }
 
 // ---------- Live tone for the ritual ----------
-function startTone(list, vol) {
+export function startTone(list, vol) {
   if (!list.length) return { stop() { }, resume() { }, next() { return 0; } };
   const AC = window.AudioContext || window.webkitAudioContext;
   const ctx = new AC(), osc = ctx.createOscillator(), g = ctx.createGain();
@@ -177,7 +179,7 @@ function startTone(list, vol) {
   };
 }
 
-const shownName = p => p.display || p.name || '';
+export const shownName = p => p.display || p.name || '';
 const initials = n => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
 // One iPhone-style message notification
 export const notif = (t, p) => h('div.notif',
@@ -216,6 +218,7 @@ async function ritual(p, when) {
   const texts = byTime(hers((await db.all('vision')).filter(v => v.person === p.id && v.type === 'text')));
   const prompts = (p.prompts?.[when]?.length ? p.prompts[when] : RITUAL_PROMPTS[when]).map(x => fill(x, p));
   const deck = shuffle(affs).slice(0, when === 'am' ? 8 : 6);
+  const clips = await ownClips();
   const settle = p.settle || DEFAULTS.settle, secs = p.secs || DEFAULTS.secs;
   let voice = p.voice !== false;
   let timer, step = 0, done = false;
@@ -241,7 +244,7 @@ async function ritual(p, when) {
     },
     ...deck.map((a, i) => async () => {
       body.replaceChildren(h('div.small', `${i + 1} of ${deck.length}`), h('div.big-text.serif', '“' + a.text + '”'));
-      if (voice) await speak(a.text);
+      if (voice) await say(a, clips);
       return voice ? Math.max(3, secs - 4) : secs;
     }),
     ...(texts.length ? [async () => {
@@ -266,7 +269,7 @@ async function ritual(p, when) {
     if (text) await db.put({ kind: 'journal', type: when === 'am' ? 'script' : 'gratitude', person: p.id, text: `${prompt}\n${text}` });
     await logActivity(when === 'am' ? 'ritualAm' : 'ritualPm');
     body.replaceChildren(h('div.big-text.serif', when === 'am' ? 'Done. Carry that feeling into your day.' : 'Done. Sleep on it. It is already on its way.'));
-    controls.replaceChildren(h('button.btn.primary', { onclick: stage.close }, 'Close'));
+    controls.replaceChildren(h('button.btn', { onclick: stage.close }, 'Close'), h('button.btn.primary', { onclick: () => { stage.close(); setTimeout(() => letGo(p), 80); } }, '🍃 Let it go'));
   }
   async function run() {
     if (stage.closed || done || step >= phases.length) return;
@@ -277,26 +280,6 @@ async function ritual(p, when) {
   }
   function next() { clearTimeout(timer); stopSpeaking(); if (step < phases.length - 1) { step++; run(); } }
   run();
-}
-
-// ---------- Focus slideshow ----------
-async function boardShow(p, items, urls) {
-  const affs = (await db.all('affirmation')).filter(a => a.person === p.id);
-  const deck = shuffle(items.filter(x => x.from !== 'me')); if (!deck.length) return;
-  let i = 0, timer;
-  const stage = openStage({ onClose: () => clearInterval(timer) });
-  const box = h('div', { style: { maxWidth: '760px', width: '100%' } });
-  stage.el.append(h('div.top', h('b', `💞 ${p.name}`)), box, h('div.controls', h('button.btn', { onclick: () => show(i - 1) }, '‹'), h('button.btn', { onclick: () => show(i + 1) }, '›')));
-  function show(n) {
-    i = (n + deck.length) % deck.length; const it = deck[i];
-    stage.el.querySelector('img.slide')?.remove();
-    if (it.type === 'image' && urls[it.id]) stage.el.prepend(h('img.slide', { src: urls[it.id], alt: '' }));
-    const line = affs.length ? '“' + affs[i % affs.length].text + '”' : '';
-    box.replaceChildren(it.type === 'text' ? h('div', { style: { maxWidth: '380px', margin: '0 auto', animation: 'rise .6s' } }, phone(p, [it]))
-      : h('div.big-text.serif', it.type === 'word' ? it.caption : (it.caption || line)));
-  }
-  show(0); timer = setInterval(() => show(i + 1), 8000);
-  await logActivity('vision');
 }
 
 async function addImages(p, files) {
@@ -323,8 +306,8 @@ export async function render(root, params) {
   }
   if (params[1] === 'am' || params[1] === 'pm') setTimeout(() => ritual(p, params[1]), 0);
 
-  const [allAffs, allViz, allSigns, days, journal] = await Promise.all([db.all('affirmation'), db.all('vision'), db.all('sign'), activityDays(), db.all('journal')]);
-  const affs = allAffs.filter(a => a.person === p.id);
+  const [allAffs, allViz, allSigns, days, journal, letters, clips] = await Promise.all([db.all('affirmation'), db.all('vision'), db.all('sign'), activityDays(), db.all('journal'), db.all('letter'), ownClips()]);
+  const affs = allAffs.filter(a => a.person === p.id && !a.self), selfAffs = allAffs.filter(a => a.person === p.id && a.self);
   const viz = allViz.filter(v => v.person === p.id);
   const texts = byTime(viz.filter(v => v.type === 'text'));
   const signs = allSigns.filter(s => s.person === p.id).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.created - a.created);
@@ -350,7 +333,7 @@ export async function render(root, params) {
   let ritualStreak = 0; { const d = new Date(); if (!(days[todayKey(d)]?.ritualAm || days[todayKey(d)]?.ritualPm)) d.setDate(d.getDate() - 1); while (days[todayKey(d)]?.ritualAm || days[todayKey(d)]?.ritualPm) { ritualStreak++; d.setDate(d.getDate() - 1); } }
 
   const imgPick = h('input', { type: 'file', accept: 'image/*', multiple: true, style: { display: 'none' }, onchange: e => addImages(p, [...e.target.files]) });
-  const TABS = [['intention', '💞 Intention'], ['affirm', `💬 Affirmations (${affs.length})`], ['board', '🖼️ Board'], ['ritual', '☀️ Ritual'], ['signs', `✨ Signs (${signs.length})`]];
+  const TABS = [['intention', '💞 Intention'], ['self', '🪞 Me'], ['affirm', `💬 Affirmations (${affs.length})`], ['board', '🖼️ Board'], ['ritual', '☀️ Ritual'], ['script', '✍️ Script'], ['scene', '🌙 Visualise'], ['letters', '💌 Letters'], ['signs', `✨ Signs (${signs.length})`]];
 
   const hero = h('div.hero.focus-hero',
     photo ? h('img.focus-photo', { src: urls[photo.id], alt: '' }) : null,
@@ -359,6 +342,7 @@ export async function render(root, params) {
     h('div.row',
       h('button.btn.primary', { onclick: () => ritual(p, 'am') }, (counts.ritualAm ? '✓ ' : '') + '☀️ Wake-up ritual'),
       h('button.btn.primary', { onclick: () => ritual(p, 'pm') }, (counts.ritualPm ? '✓ ' : '') + '🌙 Bedtime ritual'),
+      h('button.btn', { onclick: () => letGo(p) }, '🍃 Let it go'),
       h('button.btn', { onclick: () => personEditor(p) }, '✎ Edit')));
 
   let body;
@@ -374,24 +358,26 @@ export async function render(root, params) {
       affs.length > 15 ? h('button.btn', { onclick: () => practice(affs) }, `▶ All ${affs.length}`) : null,
       h('button.btn', { onclick: () => affEditor(p) }, '＋ New'),
       h('button.btn', { onclick: async () => { const have = new Set(affs.map(a => a.text)); let n = 0; for (const t of PERSON_AFFIRMATIONS) { const text = fill(t, p); if (!have.has(text)) { await db.put({ kind: 'affirmation', area: 'love', fav: true, person: p.id, text }); n++; } } toast(n ? `Added ${n} affirmations` : 'Already added'); refresh(); } }, '✨ Add starter set'),
+      affs.length ? h('button.btn', { onclick: () => { const fav = affs.filter(a => a.fav), list = fav.length ? fav : affs; recordAff(p, list, Math.max(0, list.findIndex(a => !clips.get(a.id))), clips); } }, '🎙 Record in my voice') : null,
       h('a.btn', { href: '#/audio' }, '🎧 Make audio track')),
-    affs.length ? h('div.card', affs.map(a => h('div.list-item',
-      h('div.body', h('div.title.serif', a.text)),
-      h('button.icon-btn', { title: 'Speak', onclick: () => { stopSpeaking(); speak(a.text); } }, '🔊'),
-      h('button.icon-btn', { title: 'Edit', onclick: () => affEditor(p, a) }, '✎'))))
+    affs.length ? h('div.card', affs.map(a => affRow(p, a, affs, clips, x => affEditor(p, x))))
       : empty('💬', 'No affirmations yet', 'Add the starter set, or write your own.'),
-    h('p.small', 'For an audio track: in the Audio studio, tap ✨ AI voice and pick "💞 ' + p.name + '" to turn these into spoken clips over your frequency, at any level down to subliminal.')];
+    h('p.small', 'Tap 🎙 on any line to record it in your own voice. Your recordings play in the ritual and slideshow, and show up in the Audio studio and in Sleep mode under "My recordings".'),
+    h('p.small', 'For an AI voice track: in the Audio studio, tap ✨ AI voice and pick "💞 ' + p.name + '" to turn these into spoken clips over your frequency, at any level down to subliminal.')];
   } else if (tab === 'board') {
     const other = viz.filter(v => v.type !== 'text');
     const ordered = live ? liveOrder(texts) : staticOrder(texts);
     body = [imgPick, h('div.row', { style: { marginBottom: '12px' } },
       h('button.btn', { onclick: () => imgPick.click() }, '＋ Photos'), h('button.btn', { onclick: () => wordEditor(p) }, '＋ Word'), h('button.btn', { onclick: () => textEditor(p) }, '＋ Message'),
       !texts.length ? h('button.btn', { onclick: async () => { for (const [caption, time] of STARTER_TEXTS) await db.put({ kind: 'vision', type: 'text', area: 'love', person: p.id, caption, time, from: 'them' }); refresh(); } }, '✨ Add starter messages') : null,
-      viz.length ? h('button.btn.primary', { onclick: () => boardShow(p, viz, urls) }, '▶ Focus') : null),
-    h('div.chips', [['notifs', '🔔 Notifications'], ['chat', '💬 Conversation']].map(([id, label]) => h('button.chip' + (boardView === id ? '.on' : ''), { onclick: () => { boardView = id; refresh(); } }, label)),
+      hers(texts).length ? h('button.btn', { onclick: () => lockScreen(p, texts, photo && urls[photo.id]) }, '🔒 Lock screen') : null,
+      viz.length ? h('button.btn.primary', { onclick: () => movie(p, viz, urls, [...affs, ...selfAffs]) }, '▶ Slideshow') : null),
+    h('div.chips', [['notifs', '🔔 Notifications'], ['chat', '💬 Conversation'], ['collage', '🧩 Collage']].map(([id, label]) => h('button.chip' + (boardView === id ? '.on' : ''), { onclick: () => { boardView = id; refresh(); } }, label)),
       h('button.chip' + (live ? '.on' : ''), { title: 'Messages arrive at their real times through the day', onclick: async () => { p.live = !live; await db.put(p); refresh(); } }, live ? '🕒 Live: on' : '🕒 Live: off')),
     live && nextMs !== null ? h('p.small', { style: { marginTop: '-4px' } }, 'Live: each message arrives at its own time. The board updates by itself while it is open.') : null,
-    h('div.grid.two', h('div', boardView === 'chat'
+    boardView === 'collage'
+      ? collage(p, other, urls, { onEditWord: it => wordEditor(p, it), onAddPhoto: () => imgPick.click(), onAddWord: () => wordEditor(p) })
+      : h('div.grid.two', h('div', boardView === 'chat'
       ? chat(p, ordered, { onAdd: () => textEditor(p), onEdit: t => textEditor(p, t), typing: live && nextMs !== null && nextMs <= SOON && liveOrder(texts).find(t => t._ago < 3000)?.from !== 'me' })
       : phone(p, hers(ordered).reverse(), { onAdd: () => textEditor(p), onEdit: t => textEditor(p, t), bg: photo && urls[photo.id] })),
       h('div', other.length ? h('div.board.board-2', other.map(it => it.type === 'word' ? h('div.pin.word.serif', { onclick: () => wordEditor(p, it) }, it.caption)
@@ -415,6 +401,14 @@ export async function render(root, params) {
       h('label.field', h('span.lbl', 'Tone volume'), h('input', { type: 'range', min: 0.02, max: 0.5, step: 0.01, value: p.toneVol || DEFAULTS.toneVol, onchange: e => set('toneVol', +e.target.value) })),
       h('label.row', h('input', { type: 'checkbox', checked: p.voice !== false, onchange: e => set('voice', e.target.checked) }), ' Read affirmations aloud (uses your voice from Settings)')),
     journal.some(j => j.person === p.id) ? h('div.card', h('h2', 'Recent ritual journal'), journal.filter(j => j.person === p.id).slice(0, 5).map(j => h('div.list-item', h('div.body', h('span.small', fmtDate(j.created)), h('div.journal-entry', j.text))))) : null];
+  } else if (tab === 'self') {
+    body = selfTab(p, selfAffs, clips, { onEdit: a => affEditor(p, a), onNew: () => affEditor(p, { self: true, area: 'self' }), practise: practice });
+  } else if (tab === 'script') {
+    body = scriptTab(p, journal);
+  } else if (tab === 'scene') {
+    body = sceneTab(p);
+  } else if (tab === 'letters') {
+    body = lettersTab(p, letters);
   } else {
     const week = signs.filter(s => (Date.now() - new Date((s.date || todayKey()) + 'T12:00')) < 7 * 864e5).length;
     body = [h('div.row', { style: { marginBottom: '12px' } }, h('button.btn.primary', { onclick: () => signEditor(p) }, '＋ Log a sign'), h('span.tag', `${week} this week`), h('span.tag', `${signs.length} total`)),
