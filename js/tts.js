@@ -2,6 +2,7 @@
 // (js/tts-worker.js), saves every line as a clip, and plays saved clips instantly.
 // Clips sync like images do, so a phone can play lines that were generated on a PC.
 import { db } from './db.js';
+import { blessedAudio } from './ios-audio.js';
 
 export const AI_VOICES = [
   { id: 'af_heart', name: 'Heart', desc: 'Warm, natural · female · US' },
@@ -122,9 +123,11 @@ let el = null, unlocked = false, playGen = 0;
 function audioEl() { el ||= new Audio(); return el; }
 function unlock() {
   if (unlocked) return; unlocked = true;
-  const a = audioEl(); a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='; a.play().catch(() => { });
+  el = blessedAudio(false);
 }
-for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, unlock, { capture: true, passive: true });
+for (const ev of ['touchend', 'pointerdown', 'keydown']) window.addEventListener(ev, unlock, { capture: true, passive: true });
+// coming back from the background: unlock a fresh element on the next tap (iOS can leave the old one silent)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !(el && !el.paused)) unlocked = false; });
 
 export function playClip(blob) {
   const gen = ++playGen; const a = audioEl(); const url = URL.createObjectURL(blob);

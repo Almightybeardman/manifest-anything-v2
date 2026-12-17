@@ -8,7 +8,7 @@ import { SOLFEGGIO } from '../audio-engine.js';
 import { buildNight, SLEEP_LEVELS, WAKE_MINUTES } from '../sleep-engine.js';
 import { aiSupported, aiDownloaded, aiLoaded, loadAi, getClip, hasClip, sentences, MODEL_MB } from '../tts.js';
 
-const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+import { blessedAudio, setPlaybackSession } from '../ios-audio.js';
 const SOUNDS = [['rain', '🌧 Rain'], ['ocean', '🌊 Ocean'], ['brown', '🟤 Brown noise'], ['fan', '🌀 Fan'], ['none', 'None']];
 const LENGTHS = [[1, '1 hr'], [3, '3 hrs'], [6, '6 hrs'], [8, '8 hrs'], ['wake', 'Until wake time']];
 const PRESETS = { day: { label: '☀️ Day sleep', wake: '17:00', hint: 'For sleeping through the day after a night shift' }, night: { label: '🌙 Night sleep', wake: '07:30', hint: 'For a normal night' } };
@@ -123,12 +123,11 @@ async function aiItems(texts, say, limit = 24) {
 
 async function start(cfg, groups, say) {
   // Make and unlock the audio element inside the tap: iOS only lets a "blessed" element start sound later
-  if (!S.audio) {
-    S.audio = new Audio(); S.audio.preload = 'auto'; S.audio.setAttribute('playsinline', '');
-    S.audio.addEventListener('ended', onEnded); S.audio.addEventListener('timeupdate', sync);
-  }
-  S.audio.loop = false; S.audio.src = SILENT; S.audio.play().catch(() => { });
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // keeps playing with the ring switch on silent
+  // (a fresh element each night: iOS can leave a reused one stuck and silent)
+  if (S.audio) { S.audio.removeEventListener('ended', onEnded); S.audio.removeEventListener('timeupdate', sync); try { S.audio.pause(); } catch { } }
+  S.audio = blessedAudio(false);
+  S.audio.addEventListener('ended', onEnded); S.audio.addEventListener('timeupdate', sync);
+  setPlaybackSession(); // keeps playing with the ring switch on silent
 
   let items = [];
   if (cfg.source === 'ai') items = await aiItems(shuffle(groups.find(g => g.id === cfg.group)?.list || groups[0]?.list || []), say);
