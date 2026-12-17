@@ -4,6 +4,7 @@
 import { h, modal, form, toast, confirmBox, pageHeader, empty, tip, resizeImage, blobUrl, shuffle, pick, fmtDate } from '../ui.js';
 import { db, uid, logActivity, todayKey, activityDays } from '../db.js';
 import { SOLFEGGIO } from '../audio-engine.js';
+import { trackContext, setPlaybackSession } from '../ios-audio.js';
 import { openStage, speak, stopSpeaking } from '../stage.js';
 import { practice } from './affirm.js';
 import { refresh } from '../app.js';
@@ -160,7 +161,8 @@ export async function importPack(file, existing) {
 export function startTone(list, vol) {
   if (!list.length) return { stop() { }, resume() { }, next() { return 0; } };
   const AC = window.AudioContext || window.webkitAudioContext;
-  const ctx = new AC(), osc = ctx.createOscillator(), g = ctx.createGain();
+  setPlaybackSession();
+  const ctx = trackContext(new AC()), osc = ctx.createOscillator(), g = ctx.createGain();
   let i = 0, stopped = false;
   osc.frequency.value = list[0]; osc.type = 'sine'; g.gain.value = 0;
   osc.connect(g).connect(ctx.destination); osc.start();

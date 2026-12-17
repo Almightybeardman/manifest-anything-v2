@@ -2,6 +2,7 @@ import { h, $, append } from './ui.js';
 import { db, requestPersist } from './db.js';
 import { STARTER_AFFIRMATIONS } from './data.js';
 import { initSync } from './sync.js';
+import './ios-audio.js'; // primes sound on every tap (iPhone)
 
 const ROUTES = [
   { id: 'today', label: 'Today', icon: '🌙', mob: true },

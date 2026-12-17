@@ -3,13 +3,13 @@ import { db, uid, logActivity } from '../db.js';
 import { SOLFEGGIO, BINAURAL, BEDS, VOICE_LEVELS, DEFAULT_CONFIG, renderTrack, startRecording } from '../audio-engine.js';
 import { TRACKS, trackById } from '../music-engine.js';
 import { refresh } from '../app.js';
+import { blessedAudio, setPlaybackSession } from '../ios-audio.js';
 import { aiSupported, aiDownloaded, aiLoaded, loadAi, getClip, hasClip, sentences, MODEL_MB } from '../tts.js';
 
 // ---- Player: one <audio> element at module level, so sound keeps going while you
 // use other screens and with the iPhone locked. A track is a seamless loop that
 // plays natively on repeat (audio.loop), so even if iOS pauses the page's
 // JavaScript the loop keeps playing; the session timer catches up when it runs.
-const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
 export const SESSIONS = [[10, '10 min'], [20, '20 min'], [30, '30 min'], [60, '1 hr'], [120, '2 hrs'], [180, '3 hrs'], [0, '∞ Until I stop']];
 const player = { audio: null, url: null, blob: null, endAt: 0, timer: null, key: '', title: '', listeners: new Set() };
 window.manifestAudioPlaying = () => isPlaying();
@@ -32,10 +32,10 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 // Call first thing inside a tap: iOS only lets an element that started in a tap play later
 export function unlock() {
-  if (!player.audio) { player.audio = new Audio(); player.audio.setAttribute('playsinline', ''); player.audio.preload = 'auto'; }
-  player.audio.loop = true;
-  if (!isPlaying()) { player.audio.src = SILENT; player.audio.play().catch(() => { }); }
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // keeps playing with the ring switch on silent
+  setPlaybackSession(); // keeps playing with the ring switch on silent
+  if (isPlaying()) { player.audio.loop = true; return; }
+  try { player.audio?.pause(); player.audio?.removeAttribute('src'); } catch { }
+  player.audio = blessedAudio(true); // a fresh element each time: iOS can leave an old one stuck and silent
 }
 export function setSession(mins) {
   db.kv.set('audioSession', mins);
@@ -53,7 +53,8 @@ export async function playTrack(cfg, items, { key, title, say = () => { } }) {
   }
   player.title = title;
   player.audio.loop = true; player.audio.src = player.url; player.audio.currentTime = 0;
-  await player.audio.play();
+  try { await player.audio.play(); }
+  catch (e) { notify(); throw new Error(e?.name === 'NotAllowedError' ? 'your phone blocked the sound. Tap Play once more and it will start (the track is ready now).' : (e?.message || String(e))); }
   const mins = await db.kv.get('audioSession', 60);
   player.endAt = mins ? Date.now() + mins * 60000 : 0;
   if ('mediaSession' in navigator) {
