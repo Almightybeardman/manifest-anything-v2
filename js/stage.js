@@ -2,6 +2,7 @@
 import { h, toast } from './ui.js';
 import { db } from './db.js';
 import { getAiOn, getClip, playClip, stopClip } from './tts.js';
+import { isIOS } from './ios-audio.js';
 
 export const canSpeak = () => 'speechSynthesis' in window;
 
@@ -81,7 +82,14 @@ export async function setVoicePrefs(p) { voicePrefs = { ...DEFAULT_VOICE, ...p }
 let speakGen = 0, aiErrorShown = false;
 // Speaks sentence by sentence with a short breath between, which sounds far less robotic
 // than one long utterance (and avoids Chrome cutting off long passages).
-export async function speak(text, { slow = false } = {}) {
+let muteHintShown = false;
+function muteHint() {
+  if (muteHintShown || !isIOS) return; muteHintShown = true;
+  toast('No voice? iPhone can mute read-aloud when the ring switch is on silent. Flip it off and turn the volume up.', 7000);
+}
+// Never throws: a voice problem must not stop a session from moving on.
+export async function speak(text, opts) { try { await speakLines(text, opts); } catch (e) { console.warn('speak failed', e); } }
+async function speakLines(text, { slow = false } = {}) {
   if (!text) return;
   const gen = ++speakGen;
   const prefs = await getVoicePrefs();
@@ -100,13 +108,17 @@ export async function speak(text, { slow = false } = {}) {
     if (gen !== speakGen) return;
     if (clip) await playClip(clip);
     else if (canSpeak()) await new Promise(res => {
+      muteHint();
       const u = new SpeechSynthesisUtterance(part);
-      if (voice) { u.voice = voice; u.lang = voice.lang; }
+      try { if (voice) { u.voice = voice; u.lang = voice.lang; } } catch { }
       u.rate = prefs.rate * (slow ? 0.93 : 1);
       u.pitch = prefs.pitch;
       u.onend = u.onerror = () => res();
-      setTimeout(res, 4000 + part.length * 150); // safety net if the device never reports the end
-      speechSynthesis.speak(u);
+      // Safety net if the device never reports the end (iPhone often doesn't): a bit longer
+      // than the line should take to say, so practice keeps moving to the next line.
+      const words = part.split(/\s+/).length;
+      setTimeout(res, Math.max(2500, words * 430 / (u.rate || 1) + 1200));
+      try { speechSynthesis.speak(u); } catch (e) { console.warn(e); res(); }
     });
     if (gen !== speakGen) return;
     await new Promise(r => setTimeout(r, slow ? 650 : 350));
