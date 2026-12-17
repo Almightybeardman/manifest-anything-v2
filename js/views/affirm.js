@@ -60,7 +60,8 @@ export async function practice(list) {
     const t = h('div', '“' + a.text + '”'); t.style.animation = 'rise .6s';
     text.replaceChildren(t);
     const at = i;
-    if (settings.voice) { await speak(a.text); showVoice(); warm(); }
+    // a voice problem must never stop the session moving on
+    if (settings.voice) { try { await speak(a.text); } catch (e) { console.warn('speak failed', e); } showVoice(); warm(); }
     if (stage.closed || paused || at !== i) return;
     clearTimeout(timer);
     timer = setTimeout(() => step(1), (settings.voice ? Math.max(3, settings.secs - 4) : settings.secs) * 1000);
