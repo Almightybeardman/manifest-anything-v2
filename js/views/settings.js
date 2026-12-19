@@ -3,6 +3,7 @@ import { db } from '../db.js';
 import { getSyncConfig, setSyncConfig, syncNow, testSync, syncState } from '../sync.js';
 import { refresh } from '../app.js';
 import { AI_VOICES, MODEL_MB, aiSupported, aiHeavyDevice, aiDownloaded, aiLoaded, loadAi, getAiPrefs, setAiPrefs, getAiOn, setAiOn, prepare, clipCount, clearClips } from '../tts.js';
+import { soundTestCard } from '../sound-test.js';
 import { onVoicesChanged, canSpeak, rankedVoices, voiceQuality, getVoicePrefs, setVoicePrefs, speak, stopSpeaking } from '../stage.js';
 
 const toDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
@@ -118,6 +119,7 @@ export async function render(root) {
 
   root.append(filePick,
     pageHeader('Settings'),
+    soundTestCard(),
     h('div.card', h('h2', 'Your name'), h('input', { type: 'text', value: name, placeholder: 'Used in your greeting', onchange: async e => { await db.kv.set('name', e.target.value.trim()); db.dirty++; toast('Saved'); } })),
 
     aiCard, voiceCard,
