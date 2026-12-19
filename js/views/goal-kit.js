@@ -4,6 +4,7 @@
 import { h, modal, form, toast, empty, shuffle, pick, confirmBox } from '../ui.js';
 import { db, logActivity, todayKey } from '../db.js';
 import { openStage, speak, stopSpeaking } from '../stage.js';
+import { getPlayback, playbackControls, pauseAfter } from '../playback.js';
 import { practice } from './affirm.js';
 import { refresh } from '../app.js';
 
@@ -129,10 +130,12 @@ export async function session({ title, intro, affs, count = 6, secs = 9, settle 
   const deck = shuffle(affs).slice(0, count);
   let voice = (await db.kv.get('affirmSettings', { voice: false })).voice !== false;
   let timer, step = 0, done = false;
-  const stage = openStage({ onClose: () => { clearTimeout(timer); refresh(); } });
+  await getPlayback();
+  const stage = openStage({ onClose: () => { clearTimeout(timer); sound.close(); refresh(); } });
+  const sound = playbackControls(stage);
   const body = h('div', { style: { width: '100%', maxWidth: '760px' } });
   const voiceBtn = h('button.btn', { onclick: () => { voice = !voice; voiceBtn.textContent = voice ? '🔊 Voice on' : '🔇 Voice off'; if (!voice) stopSpeaking(); } }, voice ? '🔊 Voice on' : '🔇 Voice off');
-  const controls = h('div.controls', voiceBtn, h('button.btn.primary', { onclick: () => next() }, 'Next ›'));
+  const controls = h('div.controls', voiceBtn, sound.button, h('button.btn.primary', { onclick: () => next() }, 'Next ›'));
   stage.el.append(h('div.top', h('b', title)), body, controls);
   const phases = [
     async () => {
@@ -143,7 +146,7 @@ export async function session({ title, intro, affs, count = 6, secs = 9, settle 
     ...deck.map((a, i) => async () => {
       body.replaceChildren(h('div.small', `${i + 1} of ${deck.length}`), h('div.big-text.serif', '“' + a.text + '”'));
       if (voice) await speak(a.text);
-      return voice ? Math.max(3, secs - 4) : secs;
+      return pauseAfter(a.text, voice);
     }),
     ...(list?.length ? [async () => {
       body.replaceChildren(h('div.small', { style: { marginBottom: '10px' } }, listTitle), h('ol.g-stage-list', list.map(t => h('li', t))));
@@ -153,7 +156,7 @@ export async function session({ title, intro, affs, count = 6, secs = 9, settle 
       const prompt = pick(prompts);
       const ta = h('textarea', { rows: 3, placeholder: 'One line is enough…', style: { width: '100%', fontSize: '1.05rem' } });
       body.replaceChildren(h('div.big-text.serif', { style: { fontSize: '1.5rem' } }, prompt), ta);
-      controls.replaceChildren(h('button.btn', { onclick: () => finish('') }, 'Skip'), h('button.btn.primary', { onclick: () => finish(ta.value.trim(), prompt) }, 'Save & finish'));
+      controls.replaceChildren(sound.button, h('button.btn', { onclick: () => finish('') }, 'Skip'), h('button.btn.primary', { onclick: () => finish(ta.value.trim(), prompt) }, 'Save & finish'));
       return 0;
     },
   ];

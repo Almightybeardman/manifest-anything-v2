@@ -2,6 +2,7 @@
 // affirmations, a vision board with imagined texts, a morning and night ritual, and a signs log.
 // Everything personal lives in the person's own data (IndexedDB + their private sync repo).
 import { h, modal, form, toast, confirmBox, pageHeader, empty, tip, resizeImage, blobUrl, shuffle, pick, fmtDate } from '../ui.js';
+import { getPlayback, playbackControls, pauseAfter } from '../playback.js';
 import { db, uid, logActivity, todayKey, activityDays } from '../db.js';
 import { SOLFEGGIO } from '../audio-engine.js';
 import { trackContext, setPlaybackSession } from '../ios-audio.js';
@@ -224,17 +225,19 @@ async function ritual(p, when) {
   const settle = p.settle || DEFAULTS.settle, secs = p.secs || DEFAULTS.secs;
   let voice = p.voice !== false;
   let timer, step = 0, done = false;
+  await getPlayback();
   const tones = tonesOf(p);
   const tone = startTone(tones, p.toneVol || DEFAULTS.toneVol);
   const toneLbl = hz => hz ? `${hz} Hz · ${toneName(hz)} playing${tones.length > 1 ? ` (${tones.indexOf(hz) + 1} of ${tones.length})` : ''}` : '';
   const rot = tones.length > 1 ? setInterval(() => { const hz = tone.next(); setTimeout(() => { toneInfo.textContent = toneLbl(hz); }, 1500); }, (p.toneSecs || 45) * 1000) : null;
-  const stage = openStage({ onClose: () => { clearTimeout(timer); clearInterval(rot); tone.stop(); if (/\/(am|pm)$/.test(location.hash)) location.hash = '#/focus/' + p.id; else refresh(); } });
+  const stage = openStage({ onClose: () => { clearTimeout(timer); clearInterval(rot); tone.stop(); sound?.close(); if (/\/(am|pm)$/.test(location.hash)) location.hash = '#/focus/' + p.id; else refresh(); } });
   stage.el.addEventListener('pointerdown', () => tone.resume());
   const toneInfo = h('div.small', toneLbl(tones[0]));
   const top = h('div.top', h('b', when === 'am' ? `☀️ Wake-up ritual · ${p.name}` : `🌙 Bedtime ritual · ${p.name}`), toneInfo);
   const body = h('div', { style: { width: '100%', maxWidth: '760px' } });
   const voiceBtn = h('button.btn', { onclick: () => { voice = !voice; voiceBtn.textContent = voice ? '🔊 Voice on' : '🔇 Voice off'; if (!voice) stopSpeaking(); } }, voice ? '🔊 Voice on' : '🔇 Voice off');
-  const controls = h('div.controls', voiceBtn, h('button.btn.primary', { onclick: () => next() }, 'Next ›'));
+  const sound = playbackControls(stage, { tone: false }); // this ritual already plays its own tones
+  const controls = h('div.controls', voiceBtn, sound.button, h('button.btn.primary', { onclick: () => next() }, 'Next ›'));
   stage.el.append(top, body, controls);
 
   const phases = [
@@ -247,7 +250,7 @@ async function ritual(p, when) {
     ...deck.map((a, i) => async () => {
       body.replaceChildren(h('div.small', `${i + 1} of ${deck.length}`), h('div.big-text.serif', '“' + a.text + '”'));
       if (voice) await say(a, clips);
-      return voice ? Math.max(3, secs - 4) : secs;
+      return voice ? pauseAfter(a.text, true) : secs;
     }),
     ...(texts.length ? [async () => {
       const shown = shuffle(texts).slice(0, 4);

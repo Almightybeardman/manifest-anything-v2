@@ -168,3 +168,11 @@ input[type=checkbox] { accent-color: var(--gold); width: 18px; height: 18px; }
 @keyframes tdot { 0%, 60%, 100% { opacity: .35; transform: none; } 30% { opacity: 1; transform: translateY(-2px); } }
 .c-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px 12px; } .c-plus { width: 30px; height: 30px; border-radius: 50%; background: #262629; display: grid; place-items: center; color: #8e8e93; font-size: 1.2rem; flex: none; }
 .c-input { flex: 1; border: 1px solid #3a3a3c; border-radius: 999px; padding: 6px 14px; color: #8e8e93; font-size: .92rem; }
+/* Sound panel on the playing screen (js/playback.js) */
+.stage .pb-panel { position: absolute; left: 50%; bottom: calc(86px + var(--safe-b)); transform: translateX(-50%); width: min(440px, calc(100% - 24px)); max-height: calc(100% - 170px); overflow-y: auto; text-align: left; background: rgba(26,22,56,.96); border: 1px solid var(--line); border-radius: 20px; padding: 16px 16px 12px; z-index: 5; box-shadow: 0 18px 50px rgba(0,0,0,.5); animation: rise .25s; }
+.stage .pb-panel[hidden] { display: none; }
+.pb-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.pb-scale { display: flex; justify-content: space-between; font-size: .75rem; color: var(--mute); margin-top: 2px; }
+.pb-tones { flex-wrap: wrap; overflow: visible; margin: 6px 0 4px; }
+.btn.on { border-color: var(--gold); color: var(--gold); }
+.pb-panel .field { display: block; margin-bottom: 14px; }
