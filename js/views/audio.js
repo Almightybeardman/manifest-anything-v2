@@ -194,6 +194,17 @@ export async function render(root, params = []) {
     return Object.assign(wrap, { onPick: fn => { onPick = fn; } });
   };
 
+  // Voice speed: shared by the one-tap subliminal and your own voice layer
+  const speedSliders = [];
+  const fmtSpeed = v => `${(+v).toFixed(2).replace(/0$/, '')}×`;
+  const speedSlider = () => {
+    const out = h('b', fmtSpeed(cfg.voiceSpeed || 1));
+    const input = h('input', { type: 'range', min: 0.6, max: 1.8, step: 0.05, value: cfg.voiceSpeed || 1, 'aria-label': 'Voice speed',
+      oninput: e => { set('voiceSpeed', +e.target.value); speedSliders.forEach(s => { s.out.textContent = fmtSpeed(cfg.voiceSpeed); if (s.input !== e.target) s.input.value = cfg.voiceSpeed; }); } });
+    speedSliders.push({ out, input });
+    return h('label.field', { style: { margin: '8px 0 0' } }, h('span.small', 'Voice speed: ', out), input);
+  };
+
   // --- Tone layer ---
   const toneInfo = h('div');
   const drawToneInfo = () => {
@@ -264,7 +275,8 @@ export async function render(root, params = []) {
       const limit = quickLevel === 'subliminal' ? 160 : 60;
       const items = await speakItems(shuffle(g.list), m => { status.textContent = m; }, limit);
       if (!items.length) { status.textContent = aiSupported() ? 'No spoken lines are ready yet. Try again once the AI voice has downloaded.' : 'This browser cannot run the AI voice. Generate the lines on your computer and sync.'; busy = false; return paint(); }
-      const mix = { ...cfg, voiceLevel: quickLevel, gap: quickLevel === 'subliminal' ? 1.5 : 3 };
+      const qGap = await db.kv.get('quickGap', null);
+      const mix = { ...cfg, voiceLevel: quickLevel, gap: qGap ?? (quickLevel === 'subliminal' ? 1.5 : 3) };
       if (mix.music === 'none' && mix.bed === 'none' && !mix.tone) Object.assign(mix, { music: 'deep-receiving', musicVol: 0.6 });
       const name = VOICE_LEVELS.find(v => v[0] === quickLevel)?.[1] || '';
       const out = await playTrack(mix, items, { key: JSON.stringify(['quick', g.id, quickLevel, mix, items.length]), title: `${g.label.replace(/^\S+\s/, '')} · ${name}`, say: m => { status.textContent = m; } });
@@ -272,12 +284,21 @@ export async function render(root, params = []) {
     } catch (e) { console.error(e); status.textContent = 'Could not build the subliminal: ' + (e?.message || e); }
     busy = false; paint();
   };
+  let quickGap = await db.kv.get('quickGap', null);
+  const gapOut = h('b'), gapInput = h('input', { type: 'range', min: 0, max: 15, step: 0.5, 'aria-label': 'Pause between lines',
+    oninput: e => { quickGap = +e.target.value; db.kv.set('quickGap', quickGap); drawGap(); } });
+  const drawGap = () => { const v = quickGap ?? (quickLevel === 'subliminal' ? 1.5 : 3); gapInput.value = v; gapOut.textContent = v + ' s'; };
+  const gapField = h('label.field', { style: { margin: '8px 0 0' } }, h('span.small', 'Pause between lines: ', gapOut), gapInput);
+  drawGap();
   const quickCard = groups.length ? h('div.card' + (want ? '.glow' : ''), { id: 'quick-sub' },
     h('h2', '⚡ One-tap subliminal'),
     h('p.small', 'Speaks every affirmation in a set with the AI voice and tucks it under the music, tone and background sound you pick below. It loops for the session length above.'),
     h('div.row', { style: { flexWrap: 'wrap' } }, groups.filter(g => g.id !== 'all' || groups.length === 1).map(g => { const b = h('button.btn' + ((want ? g.id === want : g === groups[0]) ? '.primary' : ''), { onclick: () => quick(g) }, `${g.label} (${g.list.length})`); quickBtns.push(b); return b; })),
     h('p.small', { style: { marginTop: '10px' } }, 'Voice level'),
-    (() => { const w = h('div.chips'); const draw = () => w.replaceChildren(...VOICE_LEVELS.filter(v => v[0] !== 'clear').reverse().map(([v, l]) => h('button.chip' + (quickLevel === v ? '.on' : ''), { type: 'button', onclick: () => { quickLevel = v; db.kv.set('quickLevel', v); draw(); } }, l))); draw(); return w; })(),
+    (() => { const w = h('div.chips'); const draw = () => w.replaceChildren(...VOICE_LEVELS.filter(v => v[0] !== 'clear').reverse().map(([v, l]) => h('button.chip' + (quickLevel === v ? '.on' : ''), { type: 'button', onclick: () => { quickLevel = v; db.kv.set('quickLevel', v); draw(); drawGap(); } }, l))); draw(); return w; })(),
+    speedSlider(),
+    gapField,
+    h('p.small', 'Changed something while it plays? Tap the set again to rebuild it with your new settings.'),
     h('p.small', 'The first time, each line takes a few seconds to speak. After that it starts in seconds, and the lines sync to your other devices, so you can prepare them on your computer.'))
     : null;
   if (want) setTimeout(() => document.getElementById('quick-sub')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
@@ -305,8 +326,8 @@ export async function render(root, params = []) {
         h('button.icon-btn', { title: 'Play', onclick: async () => { let a = previews.get(r.id); if (!a) { const b = await db.blob.get(r.blobKey); if (!b) return toast('Recording not on this device yet. Sync first.'); a = new Audio(URL.createObjectURL(b)); previews.set(r.id, a); } if (a.paused) a.play(); else { a.pause(); a.currentTime = 0; } } }, '▶'),
         h('button.icon-btn', { title: 'Delete', onclick: async () => { if (await confirmBox('Delete this recording?')) { await db.blob.del(r.blobKey); await db.del(r.id); refresh(); } } }, '🗑')))
         : h('p.small', 'Add spoken affirmations to the track: record them in your own voice, or tap AI voice to have them spoken for you.'),
-      h('p.small', { style: { marginTop: '8px' } }, 'Voice level in the mix'), levels,
-      h('label.field', { style: { margin: '8px 0 0' } }, h('span.small', 'Pause between recordings (seconds)'), h('input', { type: 'range', min: 1, max: 15, step: 1, value: cfg.gap, oninput: e => set('gap', +e.target.value) }))),
+      h('p.small', { style: { marginTop: '8px' } }, 'Voice level in the mix'), levels, speedSlider(),
+      h('label.field', { style: { margin: '8px 0 0' } }, h('span.small', 'Pause between recordings (seconds)'), h('input', { type: 'range', min: 0, max: 15, step: 0.5, value: cfg.gap, oninput: e => set('gap', +e.target.value) }))),
 
     h('div.card', h('div.row.between', h('h2', 'Saved mixes'), h('button.btn.sm', { onclick: () => modal(c => { const name = h('input', { type: 'text', placeholder: 'Name, e.g. "Sleep 528"' }); return h('div.stack', h('h2', 'Save this mix'), name, h('div.row.end', h('button.btn.primary', { onclick: async () => { await db.put({ kind: 'mix', name: name.value.trim() || 'My mix', cfg: { ...cfg } }); c(); refresh(); } }, 'Save'))); }) }, '＋ Save current')),
       mixes.length ? mixes.map(m => h('div.list-item', h('div.body', h('div.title', m.name), h('span.small', [m.cfg.tone ? m.cfg.tone + ' Hz' : null, m.cfg.beat ? m.cfg.beat + ' Hz beat' : null, m.cfg.bed !== 'none' ? m.cfg.bed : null, 'voice ' + m.cfg.voiceLevel].filter(Boolean).join(' · '))),

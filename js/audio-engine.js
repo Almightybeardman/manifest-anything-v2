@@ -23,7 +23,7 @@ export const BINAURAL = [
 ];
 export const BEDS = [['none', 'None'], ['brown', 'Brown noise'], ['pink', 'Pink noise'], ['white', 'White noise'], ['rain', 'Soft rain'], ['ocean', 'Ocean waves'], ['fan', 'Fan']];
 export const VOICE_LEVELS = [['clear', 'Clear', 0.9], ['soft', 'Soft', 0.3], ['whisper', 'Whisper', 0.09], ['subliminal', 'Subliminal', 0.022]];
-export const DEFAULT_CONFIG = { music: 'open-heart', musicVol: 0.6, tone: 528, toneVol: 0.35, beat: 0, beatVol: 0.3, bed: 'brown', bedVol: 0.5, voiceLevel: 'soft', gap: 3, clips: 'all' };
+export const DEFAULT_CONFIG = { music: 'open-heart', musicVol: 0.6, tone: 528, toneVol: 0.35, beat: 0, beatVol: 0.3, bed: 'brown', bedVol: 0.5, voiceLevel: 'soft', gap: 3, clips: 'all', voiceSpeed: 1 };
 
 const SR = 24000; // plenty for voice and music, and keeps long tracks small enough for a phone
 
@@ -51,6 +51,36 @@ export function noiseBuffer(ctx, type, secs, sr = SR) {
   return buf;
 }
 
+// Changes how fast speech plays without changing the pitch (WSOLA: overlapping
+// slices are re-spaced, each nudged to where it lines up best with the last one).
+export function stretch(ctx, buf, speed) {
+  if (!speed || Math.abs(speed - 1) < 0.01) return buf;
+  const N = 1024, Hs = N / 2, Ha = Hs * speed, tol = 160;
+  const chans = [...Array(buf.numberOfChannels)].map((_, c) => buf.getChannelData(c)), x = chans[0], len = x.length;
+  const outLen = Math.ceil(len / speed) + N, outs = chans.map(() => new Float32Array(outLen));
+  const win = new Float32Array(N); for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+  let prev = 0, k = 0;
+  for (; ; k++) {
+    const target = Math.round(k * Ha), outPos = k * Hs;
+    if (target + N + tol >= len) break;
+    let best = target;
+    if (k && prev + Hs + N < len) { // find the slice that best continues the previous one
+      const nat = prev + Hs; let bestC = -Infinity;
+      for (let d = -tol; d <= tol; d += 2) {
+        const p = target + d; if (p < 0) continue;
+        let c = 0; for (let i = 0; i < N; i += 4) c += x[p + i] * x[nat + i];
+        if (c > bestC) { bestC = c; best = p; }
+      }
+    }
+    for (let ch = 0; ch < chans.length; ch++) { const src = chans[ch], o = outs[ch]; for (let i = 0; i < N; i++) o[outPos + i] += src[best + i] * win[i]; }
+    prev = best;
+  }
+  const n = Math.max(1, Math.min(outLen, k * Hs + N));
+  const out = ctx.createBuffer(chans.length, n, buf.sampleRate);
+  outs.forEach((o, c) => out.copyToChannel(o.subarray(0, n), c));
+  return out;
+}
+
 export async function decode(ctx, blob) {
   const ab = await blob.arrayBuffer();
   return await new Promise((res, rej) => { const p = ctx.decodeAudioData(ab, res, rej); if (p?.catch) p.catch(rej); });
@@ -68,11 +98,11 @@ export async function renderTrack(cfg, clipBlobs = [], onStep = () => { }) {
   const items = [];
   for (const entry of clipBlobs) {
     const bufs = [];
-    for (const b of [].concat(entry)) { try { bufs.push(await decode(probe, b)); } catch (e) { console.warn('decode failed', e); } }
+    for (const b of [].concat(entry)) { try { bufs.push(stretch(probe, await decode(probe, b), +cfg.voiceSpeed || 1)); } catch (e) { console.warn('decode failed', e); } }
     if (bufs.length) items.push(bufs);
   }
   const itemLen = bufs => bufs.reduce((n, b) => n + b.duration, 0) + (bufs.length - 1) * 0.4;
-  const gap = Math.max(0.5, +cfg.gap || 3);
+  const gap = Math.max(0.3, cfg.gap === 0 ? 0.3 : +cfg.gap || 3);
   const streams = cfg.voiceLevel === 'subliminal' && items.length > 5 ? 3 : 1;
   const lanes = [...Array(streams)].map(() => ({ list: [], len: 0 }));
   let used = 0;
