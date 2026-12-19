@@ -82,10 +82,16 @@ export async function setVoicePrefs(p) { voicePrefs = { ...DEFAULT_VOICE, ...p }
 let speakGen = 0, aiErrorShown = false;
 // Speaks sentence by sentence with a short breath between, which sounds far less robotic
 // than one long utterance (and avoids Chrome cutting off long passages).
-let muteHintShown = false;
-function muteHint() {
-  if (muteHintShown || !isIOS) return; muteHintShown = true;
-  toast('No voice? iPhone can mute read-aloud when the ring switch is on silent. Flip it off and turn the volume up.', 7000);
+// iPhone: the built-in voice often plays nothing in a Home Screen app. We notice when a
+// line never starts, try once more without a chosen voice, then offer the AI voice,
+// which plays through the same audio path as music (that path works on iPhone).
+let deviceFails = 0, iosOfferShown = false;
+export const deviceVoiceFailing = () => deviceFails >= 2;
+function deviceVoiceFailed() {
+  deviceFails++;
+  if (deviceFails < 2 || iosOfferShown) return;
+  iosOfferShown = true;
+  import('./ai-offer.js').then(m => m.offerAiVoice({ iphone: true })).catch(e => console.warn(e));
 }
 // Never throws: a voice problem must not stop a session from moving on.
 export async function speak(text, opts) { try { await speakLines(text, opts); } catch (e) { console.warn('speak failed', e); } }
@@ -107,18 +113,24 @@ async function speakLines(text, { slow = false } = {}) {
     if (aiOn) { try { clip = await getClip(part); } catch (e) { console.warn('AI voice unavailable, using device voice', e); if (!aiErrorShown) { aiErrorShown = true; toast('AI voice problem: ' + (e.message || e) + '. Using the device voice for now.', 6000); } } }
     if (gen !== speakGen) return;
     if (clip) await playClip(clip);
-    else if (canSpeak()) await new Promise(res => {
-      muteHint();
+    else if (canSpeak()) await new Promise(async res => {
+      let started = false, done = false;
+      const finish = () => { if (done) return; done = true; if (isIOS && !started) deviceVoiceFailed(); else if (started) deviceFails = 0; res(); };
+      if (isIOS) { // clear a queue that iPhone can leave stuck, and wake it if paused
+        try { if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); await new Promise(r => setTimeout(r, 150)); } speechSynthesis.resume(); } catch { }
+      }
       const u = new SpeechSynthesisUtterance(part);
-      try { if (voice) { u.voice = voice; u.lang = voice.lang; } } catch { }
+      // after a failed line on iPhone, let the system pick its own voice
+      try { if (voice && !(isIOS && deviceFails)) { u.voice = voice; u.lang = voice.lang; } else u.lang = navigator.language || 'en-US'; } catch { }
+      u.onstart = () => { started = true; };
       u.rate = prefs.rate * (slow ? 0.93 : 1);
       u.pitch = prefs.pitch;
-      u.onend = u.onerror = () => res();
+      u.onend = u.onerror = () => finish();
       // Safety net if the device never reports the end (iPhone often doesn't): a bit longer
       // than the line should take to say, so practice keeps moving to the next line.
       const words = part.split(/\s+/).length;
-      setTimeout(res, Math.max(2500, words * 430 / (u.rate || 1) + 1200));
-      try { speechSynthesis.speak(u); } catch (e) { console.warn(e); res(); }
+      setTimeout(finish, Math.max(2500, words * 430 / (u.rate || 1) + 1200));
+      try { speechSynthesis.speak(u); } catch (e) { console.warn(e); finish(); }
     });
     if (gen !== speakGen) return;
     await new Promise(r => setTimeout(r, slow ? 650 : 350));

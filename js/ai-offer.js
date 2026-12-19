@@ -17,7 +17,7 @@ export async function shouldOfferAi({ ignoreDismissed = false } = {}) {
 
 let open = null;
 // Shows the offer. Resolves true once the voice is downloaded and switched on.
-export function offerAiVoice() {
+export function offerAiVoice({ iphone = false } = {}) {
   open ||= new Promise(resolve => {
     let done = false, busy = false;
     modal(close => {
@@ -30,9 +30,9 @@ export function offerAiVoice() {
         } catch (e) { msg.textContent = '⚠️ ' + (e.message || e); busy = false; yes.disabled = false; no.style.display = ''; }
       } }, `⬇ Turn on lifelike voice`);
       const no = h('button.btn.ghost', { onclick: async () => { await db.kv.set('aiOfferDismissed', true); close(); } }, 'Not now');
-      return h('div', h('h2', '✨ Get a lifelike voice'),
-        h('p', 'This browser only has the old robotic computer voices. The app has its own natural-sounding AI voice built in.'),
-        h('p.small', `Free, no account, works offline. It is a one-time ${MODEL_MB} MB download, and each line takes a few seconds to prepare the first time it is spoken.`),
+      return h('div', h('h2', iphone ? '🔇 iPhone voice is not playing' : '✨ Get a lifelike voice'),
+        h('p', iphone ? 'Your iPhone\'s built-in read-aloud voice is not playing in the Home Screen app. The app has its own AI voice that plays the same way your music does, so it works here.' : 'This browser only has the old robotic computer voices. The app has its own natural-sounding AI voice built in.'),
+        h('p.small', iphone ? `Free, no account, works offline. It is a one-time ${MODEL_MB} MB download (use Wi-Fi), and on a phone each line takes a few seconds to prepare the first time. Lines you prepare on your PC also sync here.` : `Free, no account, works offline. It is a one-time ${MODEL_MB} MB download, and each line takes a few seconds to prepare the first time it is spoken.`),
         wrap, msg, h('div.row.end', { style: { marginTop: '12px' } }, no, yes));
     }, { onClose: () => { open = null; if (!done) resolve(false); } });
   });
