@@ -4,6 +4,7 @@
 import { h, modal, toast, confirmBox, tip, shuffle, pick, fmtDate } from '../ui.js';
 import { db, uid, logActivity, todayKey } from '../db.js';
 import { openStage, speak, stopSpeaking } from '../stage.js';
+import { playbackNow } from '../playback.js';
 import { getAiOn, prepare, playClip } from '../tts.js';
 import { startRecording } from '../audio-engine.js';
 import { refresh } from '../app.js';
@@ -389,7 +390,7 @@ export async function ownClips() {
 // Says an affirmation: your own recording when there is one, otherwise the chosen voice
 export async function say(a, clips, opts) {
   const r = clips?.get(a.id);
-  if (r) { const b = await db.blob.get(r.blobKey); if (b) { stopSpeaking(); return playClip(b); } }
+  if (r) { const b = await db.blob.get(r.blobKey); if (b) { stopSpeaking(); return playClip(b, playbackNow().speed); } }
   return speak(a.text, opts);
 }
 

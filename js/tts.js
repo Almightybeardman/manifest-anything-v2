@@ -129,13 +129,16 @@ for (const ev of ['touchend', 'pointerdown', 'keydown']) window.addEventListener
 // coming back from the background: unlock a fresh element on the next tap (iOS can leave the old one silent)
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !(el && !el.paused)) unlocked = false; });
 
-export function playClip(blob) {
+export function playClip(blob, speed = 1) {
   const gen = ++playGen; const a = audioEl(); const url = URL.createObjectURL(blob);
   return new Promise(res => {
     const end = () => { a.removeEventListener('ended', end); a.removeEventListener('error', end); clearInterval(poll); URL.revokeObjectURL(url); res(); };
     const poll = setInterval(() => { if (gen !== playGen) end(); }, 100);
     a.addEventListener('ended', end); a.addEventListener('error', end);
-    a.src = url; a.play().catch(end);
+    a.src = url;
+    // after a new src the rate resets, so set both; keep the pitch natural when sped up
+    try { a.preservesPitch = a.webkitPreservesPitch = true; a.defaultPlaybackRate = a.playbackRate = Math.max(0.5, Math.min(2.5, +speed || 1)); } catch { }
+    a.play().catch(end);
   });
 }
 export function stopClip() { playGen++; try { el?.pause(); } catch { } }

@@ -3,6 +3,7 @@ import { h, toast } from './ui.js';
 import { db } from './db.js';
 import { getAiOn, getClip, playClip, stopClip } from './tts.js';
 import { isIOS } from './ios-audio.js';
+import { getPlayback } from './playback.js';
 
 export const canSpeak = () => 'speechSynthesis' in window;
 
@@ -99,6 +100,7 @@ async function speakLines(text, { slow = false } = {}) {
   if (!text) return;
   const gen = ++speakGen;
   const prefs = await getVoicePrefs();
+  const pb = await getPlayback().catch(() => ({ speed: 1 }));
   const list = canSpeak() ? await rankedVoices() : [];
   const voice = list.find(v => v.name === prefs.name) || list[0];
   if (gen !== speakGen) return;
@@ -112,7 +114,7 @@ async function speakLines(text, { slow = false } = {}) {
     let clip = null;
     if (aiOn) { try { clip = await getClip(part); } catch (e) { console.warn('AI voice unavailable, using device voice', e); if (!aiErrorShown) { aiErrorShown = true; toast('AI voice problem: ' + (e.message || e) + '. Using the device voice for now.', 6000); } } }
     if (gen !== speakGen) return;
-    if (clip) await playClip(clip);
+    if (clip) await playClip(clip, pb.speed);
     else if (canSpeak()) await new Promise(async res => {
       let started = false, done = false;
       const finish = () => { if (done) return; done = true; if (isIOS && !started) deviceVoiceFailed(); else if (started) deviceFails = 0; res(); };
@@ -123,7 +125,7 @@ async function speakLines(text, { slow = false } = {}) {
       // after a failed line on iPhone, let the system pick its own voice
       try { if (voice && !(isIOS && deviceFails)) { u.voice = voice; u.lang = voice.lang; } else u.lang = navigator.language || 'en-US'; } catch { }
       u.onstart = () => { started = true; };
-      u.rate = prefs.rate * (slow ? 0.93 : 1);
+      u.rate = Math.min(10, prefs.rate * (slow ? 0.93 : 1) * (pb.speed || 1));
       u.pitch = prefs.pitch;
       u.onend = u.onerror = () => finish();
       // Safety net if the device never reports the end (iPhone often doesn't): a bit longer
@@ -133,7 +135,7 @@ async function speakLines(text, { slow = false } = {}) {
       try { speechSynthesis.speak(u); } catch (e) { console.warn(e); finish(); }
     });
     if (gen !== speakGen) return;
-    await new Promise(r => setTimeout(r, slow ? 650 : 350));
+    await new Promise(r => setTimeout(r, (slow ? 650 : 350) / (pb.speed || 1)));
   }
 }
 export function stopSpeaking() { speakGen++; stopClip(); try { speechSynthesis?.cancel(); } catch { } }
