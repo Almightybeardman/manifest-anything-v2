@@ -48,6 +48,8 @@ export function soundTestCard() {
     catch (e) { say('3 AI voice: FAILED ' + (e.message || e)); }
   };
   say(info());
+  navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.version) say('App version: ' + e.data.version); });
+  navigator.serviceWorker?.controller?.postMessage('version');
   return h('div.card', h('h2', '🔈 Sound test'),
     h('p.small', 'Tap each button and listen. Then take a screenshot of this box and send it to me, so we can see exactly which kind of sound your device blocks.'),
     h('div.row', { style: { flexWrap: 'wrap', gap: '8px' } },

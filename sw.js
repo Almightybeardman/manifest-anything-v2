@@ -1,5 +1,5 @@
 // Offline support: serve from cache first, refresh the cache in the background.
-const VERSION = 'v1.8.4';
+const VERSION = 'v1.8.5';
 const CACHE = 'manifest-' + VERSION;
 const TTS_CACHE = 'manifest-tts-v1'; // AI voice files: large and unchanging, so kept across app updates
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css',
@@ -11,7 +11,9 @@ const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'css/focus-extras.css', 'js/views/focus-extras.js',
   'js/music-engine.js', 'js/views/music.js', 'js/ios-audio.js', 'js/sound-test.js'];
 
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
+// cache: 'reload' skips the browser's own HTTP cache, so an update right after a deploy
+// is not stored with the previous version's files
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== TTS_CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 // Adds the headers that let the AI voice use several CPU cores (cross-origin isolation).
 function isolate(res) {
@@ -39,3 +41,5 @@ self.addEventListener('fetch', e => {
     return isolate(await (hit || net));
   }));
 });
+
+self.addEventListener('message', e => { if (e.data === 'version') e.source?.postMessage({ version: VERSION }); });
