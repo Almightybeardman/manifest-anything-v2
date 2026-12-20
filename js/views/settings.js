@@ -154,6 +154,6 @@ export async function render(root) {
 
     h('div.card', h('h2', 'Danger zone'),
       h('button.btn.danger', { onclick: async () => { if (await confirmBox('Erase everything on this device? Synced data in your repository is not touched.', 'Erase')) { await db.clearAll(); location.hash = '#/today'; location.reload(); } } }, 'Erase all data on this device')),
-    h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything · v1.4'),
+    (() => { const el = h('p.small', { style: { textAlign: 'center' } }, 'Manifest Anything'); (self.caches ? caches.keys() : Promise.resolve([])).then(ks => { const v = ks.filter(k => /^manifest-v\d/.test(k)).map(k => k.slice(9)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).pop(); if (v) el.textContent = 'Manifest Anything · ' + v; }).catch(() => { }); return el; })(),
   );
 }

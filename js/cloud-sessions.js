@@ -16,12 +16,12 @@ export const CHUNK = 6 * 1024 * 1024;
 async function api(cfg, path, opts = {}) {
   let res;
   try {
-    res = await fetch(`${API}/repos/${cfg.repo}/${path}`, {
+    res = await fetch(`${API}/repos/${cfg.repo}${path ? '/' + path : ''}`, { // no trailing slash: GitHub answers that without CORS headers and the browser blocks it
       method: opts.method || 'GET', cache: 'no-store', signal: opts.signal,
       headers: { Authorization: `Bearer ${cfg.token}`, Accept: opts.raw ? 'application/vnd.github.raw' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
       body: opts.body,
     });
-  } catch (e) { if (e?.name === 'AbortError') throw e; const x = new Error(`Could not reach GitHub (${opts.method || 'GET'} ${path.split('/').slice(0, 2).join('/')}: ${e?.message || e}). Check your connection.`); x.network = true; throw x; }
+  } catch (e) { if (e?.name === 'AbortError') throw e; const x = new Error(`Could not reach GitHub (${opts.method || 'GET'} ${path.split('/').slice(0, 2).join('/') || 'repository'}: ${e?.message || e}). Check your connection.`); x.network = true; throw x; }
   if (opts.allow404 && res.status === 404) return null;
   if (opts.allow422 && res.status === 422) return null;
   if (!res.ok) {
