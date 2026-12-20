@@ -16,6 +16,9 @@ const DEFAULTS = { voice: 'ai', noise: 'soft', mins: {}, version: 'main' };
 const partOf = (rec, ver) => ver === 'tones' && rec.tones ? { key: rec.tones.fileKey, cloud: rec.tones } : { key: rec.fileKey, cloud: rec.cloud };
 const fmtMB = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.round(b / 1048576) + ' MB';
 const downloading = new Map(); // file key -> progress text
+// The upload lives outside the page, so it keeps going (and keeps showing) when the page is redrawn or you visit another screen.
+const UP = { ctl: null, msg: '', view: null, refresh: null };
+const upSay = m => { UP.msg = m; UP.view?.(m); };
 
 // ---- the player ----
 const P = { active: false, kind: '', audio: null, title: '', ch: null, timeline: null, total: 0, t0: 0, pausedAt: 0, idx: -1, minIdx: 0, timer: null, recId: '', url: '', lastSave: 0, onChange: null, cache: null };
@@ -273,6 +276,8 @@ export async function render(root) {
   };
 
   const say = m => { status.textContent = m; };
+  UP.view = m => { status.textContent = m; };
+  UP.refresh = () => drawLibrary();
   const playRec = (r, fromStart) => playFile(r, fromStart, cfg.version).catch(e => toast('Could not play: ' + e.message));
 
   // Downloads one recording from your private repository (or several, one after another).
@@ -319,21 +324,23 @@ export async function render(root) {
           h('button.btn.primary', { onclick: () => { close(); runUpload(plan, !tones.length || box.checked); } }, 'Upload')));
     });
   }
-  let uploadCtl = null;
   const openGroups = new Map();
   async function runUpload(plan, includeTones) {
-    uploadCtl = new AbortController();
+    if (UP.ctl) return toast('An upload is already running');
+    UP.ctl = new AbortController();
     let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch { }
-    drawLibrary();
+    UP.refresh?.();
+    let n = 0;
     try {
-      const r = await uploadFolder(plan, { includeTones, say, signal: uploadCtl.signal });
-      say(`Done: ${r.uploaded} uploaded${r.skipped ? `, ${r.skipped} were already there` : ''}. Your other devices will list them after their next sync.`);
+      const r = await uploadFolder(plan, { includeTones, say: upSay, signal: UP.ctl.signal, onSaved: () => { if (++n % 2 === 0) UP.refresh?.(); } });
+      upSay(`Done: ${r.uploaded} uploaded${r.skipped ? `, ${r.skipped} were already there` : ''}. Your other devices will list them after their next sync.`);
       import('../sync.js').then(m => m.syncNow({ quiet: true })).catch(() => { });
     } catch (e) {
-      say(e?.name === 'AbortError' ? 'Upload stopped. Pick the same folder again to carry on.' : 'Upload stopped: ' + (e?.message || e));
+      console.error(e);
+      upSay(e?.name === 'AbortError' ? 'Upload stopped. Pick the same folder again to carry on.' : 'Upload stopped: ' + (e?.message || e));
     }
-    uploadCtl = null; try { await lock?.release(); } catch { }
-    drawLibrary();
+    UP.ctl = null; try { await lock?.release(); } catch { }
+    UP.refresh?.();
   }
 
   async function drawLibrary() {
@@ -375,7 +382,7 @@ export async function render(root) {
     const anyCloud = recs.some(r => r.cloud);
     library.replaceChildren(); append(library, [
       h('div.row.between', h('h2', '🎧 My sessions'), h('div.row',
-        uploadCtl ? h('button.btn', { onclick: () => uploadCtl?.abort() }, '■ Stop upload') : h('button.btn', { title: 'Upload a whole folder once and get it on every device', onclick: uploadBox }, '☁ Upload a folder'),
+        UP.ctl ? h('button.btn', { onclick: () => UP.ctl?.abort() }, '■ Stop upload') : h('button.btn', { title: 'Upload a whole folder once and get it on every device', onclick: uploadBox }, '☁ Upload a folder'),
         h('button.btn.primary', { onclick: () => pickFiles(true, fs => addFiles(fs, null, say).then(drawLibrary)) }, '+ Add files'))),
       hasTones ? h('div', { style: { margin: '6px 0 10px' } }, chips([['main', '🗣 With voice'], ['tones', '〰 Tones only']], () => cfg.version, v => { cfg.version = v; drawLibrary(); })) : null,
       recs.length ? rows : h('p.small', 'Add your own session recordings (MP3, M4A or WAV). On a computer, “Upload a folder” puts a whole folder in your private sync repository once, and every device can then download from it. They are grouped by album, remember where you stopped, and count when you finish one.'),
@@ -399,5 +406,6 @@ export async function render(root) {
       'Each journey starts at 12 Hz (relaxed and awake), glides down to its rhythm, holds there, and brings you back up before the end, so you finish alert. Do not listen while driving. Headphones are needed for the beat; speakers still give you the tones and the guide.'),
   );
   paint(); drawLibrary();
-  return () => { clearInterval(tick); P.onChange = null; };
+  if (UP.msg) status.textContent = UP.msg;
+  return () => { clearInterval(tick); P.onChange = null; UP.view = UP.refresh = null; };
 }
