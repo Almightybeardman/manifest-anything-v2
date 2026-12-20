@@ -9,6 +9,7 @@ A personal manifestation practice app for iPhone and Windows. One codebase, inst
 | Today | Greeting, streak, daily affirmation, focus intention, morning and evening practice checklists |
 | Affirm | Affirmation library by life area, favourites, full-screen breathing practice with optional voice |
 | Audio | Track builder: solfeggio tone (174 to 963 Hz, 432 Hz or custom), binaural beat, noise bed, and your own recorded voice from clear down to subliminal level. Plays with the screen locked and can be saved as a WAV file |
+| Higher mind | Higher consciousness: five binaural tone journeys made on the device (alpha, theta, delta) that glide down, hold and bring you back, with an optional AI-voice guide in and out; plus a library for your own session recordings with resume, progress by series and a note after each session |
 | Vision | Vision board with images and words, plus a full-screen focus slideshow |
 | Trader focus | Identity affirmations, pre-market check-in and post-session review, written trading rules with a pre-trade checklist, trade journal comparing plan-followed vs plan-broken results, and a two-minute tilt reset |
 | Quit nicotine | Live nicotine-free streak, money saved, health milestones, craving SOS (five-minute wave timer with reasons and coping steps), daily check-in, reasons, affirmations, craving log and free support lines |
