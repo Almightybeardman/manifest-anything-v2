@@ -1,5 +1,5 @@
 // Offline support: serve from cache first, refresh the cache in the background.
-const VERSION = 'v1.8.6';
+const VERSION = 'v1.8.7';
 const CACHE = 'manifest-' + VERSION;
 const TTS_CACHE = 'manifest-tts-v1'; // AI voice files: large and unchanging, so kept across app updates
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css',
