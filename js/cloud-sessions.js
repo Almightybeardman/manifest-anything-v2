@@ -117,7 +117,7 @@ async function uploadOne(cfg, file, path, signal) {
 const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 // Uploads what is missing and makes (or updates) one session record per recording.
-export async function uploadFolder(plan, { includeTones = true, say = () => { }, signal } = {}) {
+export async function uploadFolder(plan, { includeTones = true, say = () => { }, signal, onSaved = () => { } } = {}) {
   const cfg = await cloudConfig();
   if (!cfg) throw new Error('Set up sync in Settings first: the recordings go to the same private repository.');
   say('Checking what is already uploaded…');
@@ -143,7 +143,7 @@ export async function uploadFolder(plan, { includeTones = true, say = () => { },
     shas.set(it, sha); doneBytes += it.file.size;
     // write the session as soon as its main file is up, so the other device sees it
     const s = plan.sessions.find(x => x.main === it || x.tones === it);
-    if (s && shas.has(s.main) && (!s.tones || !includeTones || shas.has(s.tones) || s.tones.file.size > MAX_BYTES)) await saveSession(s, shas, includeTones, recs);
+    if (s && shas.has(s.main) && (!s.tones || !includeTones || shas.has(s.tones) || s.tones.file.size > MAX_BYTES)) { await saveSession(s, shas, includeTones, recs); onSaved(); }
   }
   say('');
   return { uploaded, skipped, sessions: plan.sessions.length };
