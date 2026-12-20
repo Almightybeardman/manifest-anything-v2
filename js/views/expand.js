@@ -8,8 +8,14 @@ import { JOURNEYS, journeyById, NOISE, LENGTHS, INTRO_LINES, RETURN_LINES, build
 import { aiSupported, aiLoaded, loadAi, getClip, MODEL_MB } from '../tts.js';
 import { blessedAudio, setPlaybackSession } from '../ios-audio.js';
 import { stopSleep } from './sleep.js';
+import { cloudConfig, planFolder, uploadFolder, download } from '../cloud-sessions.js';
 
-const DEFAULTS = { voice: 'ai', noise: 'soft', mins: {} };
+const DEFAULTS = { voice: 'ai', noise: 'soft', mins: {}, version: 'main' };
+
+// A session can have two recordings: the main one and a "tones only" version.
+const partOf = (rec, ver) => ver === 'tones' && rec.tones ? { key: rec.tones.fileKey, cloud: rec.tones } : { key: rec.fileKey, cloud: rec.cloud };
+const fmtMB = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.round(b / 1048576) + ' MB';
+const downloading = new Map(); // file key -> progress text
 
 // ---- the player ----
 const P = { active: false, kind: '', audio: null, title: '', ch: null, timeline: null, total: 0, t0: 0, pausedAt: 0, idx: -1, minIdx: 0, timer: null, recId: '', url: '', lastSave: 0, onChange: null, cache: null };
@@ -143,13 +149,15 @@ async function playJourney(j, cfg, say) {
   sync(); changed();
 }
 
-async function playFile(rec, fromStart = false) {
-  const blob = await db.blob.get(rec.fileKey);
-  if (!blob) return toast('That file is not on this device yet. Tap “Add file here” to add it.');
-  begin('file', rec.title);
+async function playFile(rec, fromStart = false, ver = 'main') {
+  const part = partOf(rec, ver);
+  const blob = await db.blob.get(part.key);
+  if (!blob) return toast(part.cloud ? 'Download it first with the ⬇ button.' : 'That file is not on this device yet. Tap “Add file here” to add it.');
+  begin('file', rec.title + (part.cloud && ver === 'tones' && rec.tones ? ' · tones only' : ''));
   P.recId = rec.id; P.url = URL.createObjectURL(blob); P.total = rec.secs || 0;
   const pos = fromStart ? 0 : await db.kv.get(posKey(rec.id), 0);
   P.audio.src = P.url; P.audio.loop = false;
+  P.audio.addEventListener('loadedmetadata', () => { const d = Math.round(P.audio.duration || 0); if (d && Math.abs(d - (rec.secs || 0)) > 5) db.get(rec.id).then(r => r && db.put({ ...r, secs: d })).catch(() => { }); }, { once: true });
   if (pos > 5 && (!rec.secs || pos < rec.secs - 10)) P.audio.addEventListener('loadedmetadata', () => { try { P.audio.currentTime = pos; } catch { } }, { once: true });
   P.active = true;
   try { await P.audio.play(); } catch (e) { P.active = false; release(); throw new Error(e?.name === 'NotAllowedError' ? 'your phone blocked the sound. Tap Play once more.' : (e?.message || String(e))); }
@@ -207,7 +215,8 @@ function editBox(rec, after) {
     return h('div', h('h2', 'Edit session'),
       h('label.field', h('span.lbl', 'Name'), t), h('label.field', h('span.lbl', 'Group (for example the wave or series)'), a), h('label.field', h('span.lbl', 'Order in the group'), n),
       h('div.row.between',
-        h('button.btn.danger', { onclick: async () => { if (!(await confirmBox(`Remove “${rec.title}” from the app? The original file on your device is not touched.`, 'Remove'))) return; if (P.recId === rec.id) stopHc(); await db.del(rec.id); await db.blob.delRaw(rec.fileKey).catch(() => { }); close(); after(); } }, 'Remove'),
+        h('button.btn.danger', { onclick: async () => { if (!(await confirmBox(`Remove “${rec.title}” from the app on all your devices? The original file on your computer is not touched${rec.cloud ? ', and the uploaded copy stays in your private repository (uploading the folder again brings it back)' : ''}.`, 'Remove'))) return; if (P.recId === rec.id) stopHc(); await db.del(rec.id); await db.blob.delRaw(rec.fileKey).catch(() => { }); if (rec.tones) await db.blob.delRaw(rec.tones.fileKey).catch(() => { }); close(); after(); } }, 'Remove'),
+        rec.cloud ? h('button.btn.ghost', { onclick: async () => { if (P.recId === rec.id) stopHc(); await db.blob.delRaw(rec.fileKey).catch(() => { }); if (rec.tones) await db.blob.delRaw(rec.tones.fileKey).catch(() => { }); toast('Removed from this device. It stays in your cloud copy.'); close(); after(); } }, 'Free up space') : null,
         h('button.btn.primary', { onclick: async () => { await db.put({ ...rec, title: t.value.trim() || rec.title, album: a.value.trim() || 'My sessions', track: +n.value || 0 }); close(); after(); } }, 'Save')));
   });
 }
@@ -263,34 +272,114 @@ export async function render(root) {
       chips(lens.map(m => [m, m + ' min']), () => cfg.mins[j.id] || j.mins, v => { cfg.mins[j.id] = v; }));
   };
 
+  const say = m => { status.textContent = m; };
+  const playRec = (r, fromStart) => playFile(r, fromStart, cfg.version).catch(e => toast('Could not play: ' + e.message));
+
+  // Downloads one recording from your private repository (or several, one after another).
+  async function fetchParts(list) {
+    for (const [r, part] of list) {
+      if (downloading.has(part.key)) continue;
+      downloading.set(part.key, '0%'); drawLibrary();
+      try {
+        await download(part.cloud, part.key, (got, tot) => {
+          const t = tot ? Math.round(got / tot * 100) + '%' : fmtMB(got);
+          if (downloading.get(part.key) !== t) { downloading.set(part.key, t); const el = library.querySelector(`[data-dl="${part.key}"]`); if (el) el.textContent = t; }
+        });
+      } catch (e) { console.error(e); toast(`Could not download “${r.title}”: ${e.message}`, 4000); downloading.delete(part.key); drawLibrary(); return; }
+      downloading.delete(part.key);
+      drawLibrary();
+    }
+    toast(list.length > 1 ? 'Downloaded. They are saved on this device now.' : 'Ready. Tap ▶ Play.');
+  }
+
+  function uploadBox() {
+    cloudConfig().then(cc => {
+      if (!cc) return toast('Set up sync in Settings first. The recordings go to the same private repository, so your other devices can get them.', 5000);
+      const inp = h('input', { type: 'file', multiple: true, style: { display: 'none' } });
+      inp.setAttribute('webkitdirectory', ''); inp.setAttribute('directory', '');
+      inp.addEventListener('change', () => { const fs = [...inp.files]; inp.remove(); if (fs.length) confirmUpload(planFolder(fs)); });
+      document.body.append(inp); inp.click();
+    });
+  }
+  function confirmUpload(plan) {
+    if (!plan.sessions.length) return toast('No audio files in that folder');
+    const tones = plan.files.filter(i => i.tones), withT = plan.bytes, without = plan.bytes - tones.reduce((n, i) => n + i.file.size, 0);
+    modal(close => {
+      const box = h('input', { type: 'checkbox', checked: true });
+      const size = h('span.small');
+      const upd = () => { size.textContent = `About ${fmtMB(box.checked ? withT : without)} to upload.`; };
+      box.addEventListener('change', upd); upd();
+      return h('div', h('h2', '☁ Upload to all your devices'),
+        h('p.sub', `Found ${plan.sessions.length} session${plan.sessions.length > 1 ? 's' : ''}${tones.length ? ` and ${tones.length} tones-only version${tones.length > 1 ? 's' : ''}` : ''}. They go to your private sync repository on GitHub (not the app's public code), and your other devices download each one the first time you play it.`),
+        tones.length ? h('label.row', { style: { margin: '8px 0' } }, box, h('span', 'Include the tones-only versions')) : null,
+        h('p', size),
+        plan.tooBig.length ? h('p.small', `${plan.tooBig.length} file${plan.tooBig.length > 1 ? 's are' : ' is'} over 95 MB and will be skipped (GitHub's limit is 100 MB per file).`) : null,
+        h('p.small', 'Keep this page open while it uploads. If it stops (closed tab, lost connection), pick the same folder again: anything already uploaded is skipped.'),
+        h('div.row.end', h('button.btn.ghost', { onclick: close }, 'Cancel'),
+          h('button.btn.primary', { onclick: () => { close(); runUpload(plan, !tones.length || box.checked); } }, 'Upload')));
+    });
+  }
+  let uploadCtl = null;
+  const openGroups = new Map();
+  async function runUpload(plan, includeTones) {
+    uploadCtl = new AbortController();
+    let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch { }
+    drawLibrary();
+    try {
+      const r = await uploadFolder(plan, { includeTones, say, signal: uploadCtl.signal });
+      say(`Done: ${r.uploaded} uploaded${r.skipped ? `, ${r.skipped} were already there` : ''}. Your other devices will list them after their next sync.`);
+      import('../sync.js').then(m => m.syncNow({ quiet: true })).catch(() => { });
+    } catch (e) {
+      say(e?.name === 'AbortError' ? 'Upload stopped. Pick the same folder again to carry on.' : 'Upload stopped: ' + (e?.message || e));
+    }
+    uploadCtl = null; try { await lock?.release(); } catch { }
+    drawLibrary();
+  }
+
   async function drawLibrary() {
     const recs = await db.all('hcsession');
     const logs = (await db.all('hclog')).slice(0, 8);
     const have = new Set(await db.blob.keys());
+    const hasTones = recs.some(r => r.tones), ver = hasTones ? cfg.version : 'main';
     const groups = new Map();
-    for (const r of recs.sort((a, b) => (a.album || '').localeCompare(b.album || '') || (a.track || 0) - (b.track || 0) || (a.created - b.created))) {
+    for (const r of recs.sort((a, b) => (a.sort || a.album || '').localeCompare(b.sort || b.album || '', undefined, { numeric: true }) || (a.track || 0) - (b.track || 0) || (a.created - b.created))) {
       if (!groups.has(r.album || 'My sessions')) groups.set(r.album || 'My sessions', []); groups.get(r.album || 'My sessions').push(r);
     }
     const rows = [];
+    let gi = 0;
     for (const [album, list] of groups) {
       const done = list.filter(r => r.done).length;
-      rows.push(h('div.layer', h('div.row.between', h('label', album), h('span.small', `${done} of ${list.length} done`)),
-        await Promise.all(list.map(async r => {
-          const here = have.has(r.fileKey), pos = here ? await db.kv.get(posKey(r.id), 0) : 0;
-          const playing = P.active && P.recId === r.id;
-          const sub = [r.secs ? fmtTime(r.secs) : '', r.done ? `✓ done ${r.done}×` : '', pos > 5 ? `paused at ${fmtTime(pos)}` : '', !here ? 'file is on your other device' : ''].filter(Boolean).join(' · ');
-          return h('div.list-item', h('div.body', h('div.title', (r.track ? r.track + '. ' : '') + r.title), h('div.small', sub)),
-            h('div.row', { style: { flexWrap: 'nowrap' } },
-              here ? [pos > 5 && !playing ? h('button.btn.sm.ghost', { title: 'Start from the beginning', onclick: () => playFile(r, true).catch(e => toast('Could not play: ' + e.message)) }, '⟲') : null,
-                h('button.btn.sm.primary', { onclick: () => playing ? stopHc() : playFile(r).catch(e => toast('Could not play: ' + e.message)) }, playing ? '■' : pos > 5 ? '▶ Resume' : '▶ Play')]
-                : h('button.btn.sm', { onclick: () => pickFiles(false, fs => addFiles(fs, r, m => { status.textContent = m; }).then(drawLibrary)) }, 'Add file here'),
-              h('button.btn.sm.ghost', { 'aria-label': 'Edit', onclick: () => editBox(r, drawLibrary) }, '✎')));
-        }))));
+      const missing = list.map(r => [r, partOf(r, ver)]).filter(([, p]) => p.cloud && !have.has(p.key) && !downloading.has(p.key));
+      const open = openGroups.has(album) ? openGroups.get(album) : gi === 0 || list.some(r => P.recId === r.id) || (done > 0 && done < list.length); gi++;
+      const items = await Promise.all(list.map(async r => {
+        const part = partOf(r, ver), here = have.has(part.key), pos = here ? await db.kv.get(posKey(r.id), 0) : 0;
+        const playing = P.active && P.recId === r.id, dl = downloading.get(part.key);
+        const sub = [r.secs ? fmtTime(r.secs) : '', r.done ? `✓ done ${r.done}×` : '', pos > 5 ? `paused at ${fmtTime(pos)}` : '',
+          !here && part.cloud ? `in your cloud · ${fmtMB(part.cloud.size)}` : !here ? 'file is on your other device' : '', ver === 'tones' && !r.tones ? 'no tones-only version' : ''].filter(Boolean).join(' · ');
+        let action;
+        if (here) action = [pos > 5 && !playing ? h('button.btn.sm.ghost', { title: 'Start from the beginning', onclick: () => playRec(r, true) }, '⟲') : null,
+          h('button.btn.sm.primary', { onclick: () => playing ? stopHc() : playRec(r) }, playing ? '■' : pos > 5 ? '▶ Resume' : '▶ Play')];
+        else if (dl) action = h('button.btn.sm', { disabled: true, 'data-dl': part.key }, dl);
+        else if (part.cloud) action = h('button.btn.sm', { title: 'Download to this device', onclick: () => fetchParts([[r, part]]) }, '⬇ Get');
+        else action = h('button.btn.sm', { onclick: () => pickFiles(false, fs => addFiles(fs, r, say).then(drawLibrary)) }, 'Add file here');
+        return h('div.list-item', h('div.body', h('div.title', (r.track ? r.track + '. ' : '') + r.title), h('div.small', sub)),
+          h('div.row', { style: { flexWrap: 'nowrap' } }, action, h('button.btn.sm.ghost', { 'aria-label': 'Edit', onclick: () => editBox(r, drawLibrary) }, '✎')));
+      }));
+      const det = h('details.layer', { open },
+        h('summary', h('div.row.between', { style: { display: 'inline-flex', width: 'calc(100% - 20px)' } }, h('label', album), h('span.small', `${done} of ${list.length} done`))),
+        missing.length > 1 ? h('div.row.end', { style: { margin: '6px 0' } }, h('button.btn.sm', { onclick: () => fetchParts(missing) }, `⬇ Get all ${missing.length} (${fmtMB(missing.reduce((n, [, p]) => n + (p.cloud.size || 0), 0))})`)) : null,
+        items);
+      det.addEventListener('toggle', () => openGroups.set(album, det.open));
+      rows.push(det);
     }
+    const anyCloud = recs.some(r => r.cloud);
     library.replaceChildren(); append(library, [
-      h('div.row.between', h('h2', '🎧 My sessions'), h('button.btn.primary', { onclick: () => pickFiles(true, fs => addFiles(fs, null, m => { status.textContent = m; }).then(drawLibrary)) }, '+ Add audio files')),
-      recs.length ? rows : h('p.small', 'Add your own session recordings (MP3, M4A or WAV) from Files or your computer. They are grouped by album, remember where you stopped, and count when you finish one.'),
-      recs.length ? h('p.small', 'Recordings stay on the device you add them on (they are too big to sync), but their names and progress sync. Add the same file on your other device to play it there.') : null,
+      h('div.row.between', h('h2', '🎧 My sessions'), h('div.row',
+        uploadCtl ? h('button.btn', { onclick: () => uploadCtl?.abort() }, '■ Stop upload') : h('button.btn', { title: 'Upload a whole folder once and get it on every device', onclick: uploadBox }, '☁ Upload a folder'),
+        h('button.btn.primary', { onclick: () => pickFiles(true, fs => addFiles(fs, null, say).then(drawLibrary)) }, '+ Add files'))),
+      hasTones ? h('div', { style: { margin: '6px 0 10px' } }, chips([['main', '🗣 With voice'], ['tones', '〰 Tones only']], () => cfg.version, v => { cfg.version = v; drawLibrary(); })) : null,
+      recs.length ? rows : h('p.small', 'Add your own session recordings (MP3, M4A or WAV). On a computer, “Upload a folder” puts a whole folder in your private sync repository once, and every device can then download from it. They are grouped by album, remember where you stopped, and count when you finish one.'),
+      recs.length ? h('p.small', anyCloud ? 'Sessions marked “in your cloud” download once per device (tap ⬇) and then play offline. ✎ › Free up space removes the downloaded copy from this device only.' : 'Files added with “+ Add files” stay on the device you add them on, but their names and progress sync. “☁ Upload a folder” on a computer puts them on every device.') : null,
       logs.length ? h('div', { style: { marginTop: '14px' } }, h('h3', '📓 Session log'),
         logs.map(l => h('div.list-item', h('div.body', h('div.title', l.title), h('div.small', `${fmtDate(l.created)} · ${fmtTime(l.secs || 0)}`), l.note ? h('p', { style: { margin: '6px 0 0', whiteSpace: 'pre-wrap' } }, l.note) : null),
           h('button.btn.sm.ghost', { onclick: () => noteBox(l) }, l.note ? '✎' : '+ Note')))) : null]);
