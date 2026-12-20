@@ -318,7 +318,7 @@ export async function render(root) {
         h('p.sub', `Found ${plan.sessions.length} session${plan.sessions.length > 1 ? 's' : ''}${tones.length ? ` and ${tones.length} tones-only version${tones.length > 1 ? 's' : ''}` : ''}. They go to your private sync repository on GitHub (not the app's public code), and your other devices download each one the first time you play it.`),
         tones.length ? h('label.row', { style: { margin: '8px 0' } }, box, h('span', 'Include the tones-only versions')) : null,
         h('p', size),
-        plan.tooBig.length ? h('p.small', `${plan.tooBig.length} file${plan.tooBig.length > 1 ? 's are' : ' is'} over 95 MB and will be skipped (GitHub's limit is 100 MB per file).`) : null,
+        plan.tooBig.length ? h('p.small', `${plan.tooBig.length} file${plan.tooBig.length > 1 ? 's are' : ' is'} over 2 GB and will be skipped.`) : null,
         h('p.small', 'Keep this page open while it uploads. If it stops (closed tab, lost connection), pick the same folder again: anything already uploaded is skipped.'),
         h('div.row.end', h('button.btn.ghost', { onclick: close }, 'Cancel'),
           h('button.btn.primary', { onclick: () => { close(); runUpload(plan, !tones.length || box.checked); } }, 'Upload')));

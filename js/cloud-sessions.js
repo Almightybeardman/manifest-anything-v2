@@ -2,14 +2,16 @@
 // device can get them without adding files by hand. The recordings never touch the app's
 // public code. A computer uploads a whole folder once; other devices download a session
 // the first time it is played and keep it.
-// Uses the Git data API (blobs up to 100 MB each), with the same token as sync.
+// Uses the Git data API with the same token as sync. Each file is stored in 6 MB pieces under sessions/<path>/000, 001…
 import { db, uid } from './db.js';
 import { getSyncConfig } from './sync.js';
 import { readTags } from './journey-engine.js';
 
 const API = 'https://api.github.com';
 export const CLOUD_DIR = 'sessions';
-export const MAX_BYTES = 95 * 1024 * 1024; // GitHub's blob limit is 100 MB
+export const MAX_BYTES = 2000 * 1024 * 1024;
+// Each recording is stored as pieces of this size: GitHub refuses very large requests sent from a browser.
+export const CHUNK = 6 * 1024 * 1024;
 
 async function api(cfg, path, opts = {}) {
   let res;
@@ -19,7 +21,7 @@ async function api(cfg, path, opts = {}) {
       headers: { Authorization: `Bearer ${cfg.token}`, Accept: opts.raw ? 'application/vnd.github.raw' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
       body: opts.body,
     });
-  } catch (e) { if (e?.name === 'AbortError') throw e; throw new Error('Could not reach GitHub. Check your connection.'); }
+  } catch (e) { if (e?.name === 'AbortError') throw e; const x = new Error(`Could not reach GitHub (${opts.method || 'GET'} ${path.split('/').slice(0, 2).join('/')}: ${e?.message || e}). Check your connection.`); x.network = true; throw x; }
   if (opts.allow404 && res.status === 404) return null;
   if (opts.allow422 && res.status === 422) return null;
   if (!res.ok) {
@@ -91,25 +93,46 @@ export async function remoteFiles(cfg, signal) {
   return out;
 }
 
-// The id git gives a file: sha1 of "blob <size>\0" + bytes. Lets us skip files already uploaded.
-export async function gitSha(file) {
-  const body = new Uint8Array(await file.arrayBuffer()), hdr = new TextEncoder().encode(`blob ${body.length}\0`);
+// The id git gives a piece: sha1 of "blob <size>\0" + bytes. Lets us skip what is already uploaded.
+async function gitSha(blob) {
+  const body = new Uint8Array(await blob.arrayBuffer()), hdr = new TextEncoder().encode(`blob ${body.length}\0`);
   const all = new Uint8Array(hdr.length + body.length); all.set(hdr); all.set(body, hdr.length);
   return [...new Uint8Array(await crypto.subtle.digest('SHA-1', all))].map(b => b.toString(16).padStart(2, '0')).join('');
 }
+const pieces = file => { const out = []; for (let i = 0; i < Math.max(1, file.size); i += CHUNK) out.push(file.slice(i, i + CHUNK)); return out; };
+const partPath = (path, i) => `${path}/${String(i).padStart(3, '0')}`;
+export async function pieceShas(file) { const out = []; for (const p of pieces(file)) out.push(await gitSha(p)); return out; }
 
 const b64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+const wait = ms => new Promise(r => setTimeout(r, ms));
 
-async function uploadOne(cfg, file, path, signal) {
-  const blob = await api(cfg, 'git/blobs', { method: 'POST', signal, body: JSON.stringify({ content: await b64(file), encoding: 'base64' }) });
-  // One small commit per file, so an interrupted upload keeps what it finished.
+async function retry(fn, signal, tries = 4) {
+  for (let i = 0; ; i++) {
+    try { return await fn(); }
+    catch (e) { if (e?.name === 'AbortError' || signal?.aborted || i >= tries - 1 || !(e.network || e.status >= 500 || e.status === 429)) throw e; await wait(3000 * (i + 1)); }
+  }
+}
+
+// Sends the pieces that are not there yet, then one small commit for the file, so an interrupted upload keeps what it finished.
+async function uploadOne(cfg, file, path, shas, remote, signal, onPiece) {
+  const parts = pieces(file);
+  for (let i = 0; i < parts.length; i++) {
+    if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+    if (remote.get(partPath(path, i)) !== shas[i]) {
+      const content = await b64(parts[i]);
+      const r = await retry(() => api(cfg, 'git/blobs', { method: 'POST', signal, body: JSON.stringify({ content, encoding: 'base64' }) }), signal);
+      if (r.sha !== shas[i]) throw new Error('GitHub stored a piece differently than sent. Try again.');
+    }
+    onPiece(i + 1, parts.length);
+  }
+  const entries = shas.map((sha, i) => ({ path: `${CLOUD_DIR}/${partPath(path, i)}`, mode: '100644', type: 'blob', sha }));
   for (let attempt = 0; attempt < 5; attempt++) {
-    const h = await head(cfg, signal);
-    const tree = await api(cfg, 'git/trees', { method: 'POST', signal, body: JSON.stringify({ base_tree: h.tree, tree: [{ path: `${CLOUD_DIR}/${path}`, mode: '100644', type: 'blob', sha: blob.sha }] }) });
-    const commit = await api(cfg, 'git/commits', { method: 'POST', signal, body: JSON.stringify({ message: 'add session ' + path.split('/').pop(), tree: tree.sha, parents: [h.sha] }) });
-    const ok = await api(cfg, `git/refs/heads/${encodeURIComponent(h.branch)}`, { method: 'PATCH', signal, allow422: true, body: JSON.stringify({ sha: commit.sha, force: false }) });
-    if (ok) return blob.sha;
-    await new Promise(r => setTimeout(r, 1500)); // the other device synced at the same moment: try again on top of it
+    const h = await retry(() => head(cfg, signal), signal);
+    const tree = await retry(() => api(cfg, 'git/trees', { method: 'POST', signal, body: JSON.stringify({ base_tree: h.tree, tree: entries }) }), signal);
+    const commit = await retry(() => api(cfg, 'git/commits', { method: 'POST', signal, body: JSON.stringify({ message: 'add session ' + path.split('/').pop(), tree: tree.sha, parents: [h.sha] }) }), signal);
+    const ok = await retry(() => api(cfg, `git/refs/heads/${encodeURIComponent(h.branch)}`, { method: 'PATCH', signal, allow422: true, body: JSON.stringify({ sha: commit.sha, force: false }) }), signal);
+    if (ok) return;
+    await wait(1500); // the other device synced at the same moment: try again on top of it
   }
   throw new Error('GitHub kept changing while uploading. Try again in a minute.');
 }
@@ -131,13 +154,13 @@ export async function uploadFolder(plan, { includeTones = true, say = () => { },
     if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
     const pct = () => total ? Math.round(doneBytes / total * 100) : 100;
     const mb = Math.round(it.file.size / 1048576);
-    if (it.file.size > MAX_BYTES) { say(`Skipping ${it.file.name}: over 95 MB`); doneBytes += it.file.size; continue; }
+    if (it.file.size > MAX_BYTES) { say(`Skipping ${it.file.name}: too big`); doneBytes += it.file.size; continue; }
     say(`${pct()}% · checking ${it.file.name}`);
-    const sha = await gitSha(it.file);
-    if (remote.get(it.path) === sha) skipped++;
+    const sha = await pieceShas(it.file);
+    if (sha.every((x, i) => remote.get(partPath(it.path, i)) === x)) skipped++;
     else {
-      say(`${pct()}% · uploading ${it.file.name} (${mb} MB) · ${uploaded + skipped + 1} of ${files.length}`);
-      await uploadOne(cfg, it.file, it.path, signal);
+      const n = uploaded + skipped + 1;
+      await uploadOne(cfg, it.file, it.path, sha, remote, signal, (k, of) => say(`${total ? Math.round((doneBytes + it.file.size * k / of) / total * 100) : 100}% · uploading ${it.file.name} (${mb} MB) · file ${n} of ${files.length}`));
       uploaded++;
     }
     shas.set(it, sha); doneBytes += it.file.size;
@@ -152,8 +175,8 @@ export async function uploadFolder(plan, { includeTones = true, say = () => { },
 async function saveSession(s, shas, includeTones, recs) {
   const tags = /\.mp3$/i.test(s.main.file.name) ? await readTags(s.main.file) : {};
   const title = tags.title || s.title, album = tags.album || s.folder || 'My sessions', track = tags.track || s.track || 0;
-  const cloud = { path: s.main.path, sha: shas.get(s.main), size: s.main.file.size };
-  const tones = includeTones && s.tones && shas.has(s.tones) ? { path: s.tones.path, sha: shas.get(s.tones), size: s.tones.file.size } : null;
+  const cloud = { path: s.main.path, parts: shas.get(s.main), size: s.main.file.size };
+  const tones = includeTones && s.tones && shas.has(s.tones) ? { path: s.tones.path, parts: shas.get(s.tones), size: s.tones.file.size } : null;
   // The same session added by hand earlier, or uploaded before, is updated rather than doubled.
   let rec = recs.find(r => r.cloud?.path === cloud.path) || recs.find(r => !r.cloud && norm(r.title) === norm(title));
   const base = rec || { kind: 'hcsession', fileKey: 'hcfile-' + uid(), done: 0 };
@@ -173,14 +196,16 @@ function estimateSecs(name, file) {
 export async function download(part, key, onProgress = () => { }, signal) {
   const cfg = await cloudConfig();
   if (!cfg) throw new Error('Set up sync in Settings on this device first. The recordings come from the same private repository.');
-  const res = await api(cfg, `git/blobs/${part.sha}`, { raw: true, signal });
-  const total = +res.headers.get('content-length') || part.size || 0;
-  let blob;
-  if (res.body?.getReader) {
-    const reader = res.body.getReader(), chunks = []; let got = 0;
-    for (; ;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; onProgress(got, total); }
-    blob = new Blob(chunks, { type: /\.m4a$/i.test(part.path) ? 'audio/mp4' : /\.wav$/i.test(part.path) ? 'audio/wav' : 'audio/mpeg' });
-  } else blob = await res.blob();
+  const shas = part.parts || [part.sha], total = part.size || 0, chunks = [];
+  let got = 0;
+  for (const sha of shas) {
+    const res = await retry(() => api(cfg, `git/blobs/${sha}`, { raw: true, signal }), signal);
+    if (res.body?.getReader) {
+      const reader = res.body.getReader();
+      for (; ;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; onProgress(got, total); }
+    } else { const b = await res.arrayBuffer(); chunks.push(b); got += b.byteLength; onProgress(got, total); }
+  }
+  const blob = new Blob(chunks, { type: /\.m4a$/i.test(part.path) ? 'audio/mp4' : /\.wav$/i.test(part.path) ? 'audio/wav' : 'audio/mpeg' });
   await db.blob.put(key, blob);
   return blob;
 }
