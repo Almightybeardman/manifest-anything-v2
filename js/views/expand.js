@@ -17,7 +17,7 @@ const partOf = (rec, ver) => ver === 'tones' && rec.tones ? { key: rec.tones.fil
 const fmtMB = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.round(b / 1048576) + ' MB';
 const downloading = new Map(); // file key -> progress text
 // The upload lives outside the page, so it keeps going (and keeps showing) when the page is redrawn or you visit another screen.
-const UP = { ctl: null, msg: '', view: null, refresh: null };
+const UP = { ctl: null, msg: '', view: null, refresh: null, queue: [] };
 const upSay = m => { UP.msg = m; UP.view?.(m); };
 
 // ---- the player ----
@@ -326,7 +326,7 @@ export async function render(root) {
   }
   const openGroups = new Map();
   async function runUpload(plan, includeTones) {
-    if (UP.ctl) return toast('An upload is already running');
+    if (UP.ctl) { UP.queue.push([plan, includeTones]); UP.refresh?.(); return toast(`Added. It starts when the current upload finishes (${UP.queue.length} waiting).`, 3500); }
     UP.ctl = new AbortController();
     let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch { }
     UP.refresh?.();
@@ -337,10 +337,12 @@ export async function render(root) {
       import('../sync.js').then(m => m.syncNow({ quiet: true })).catch(() => { });
     } catch (e) {
       console.error(e);
-      upSay(e?.name === 'AbortError' ? 'Upload stopped. Pick the same folder again to carry on.' : 'Upload stopped: ' + (e?.message || e));
+      const waiting = UP.queue.length; UP.queue = [];
+      upSay((e?.name === 'AbortError' ? 'Upload stopped. Pick the same folder again to carry on.' : 'Upload stopped: ' + (e?.message || e)) + (waiting ? ` ${waiting} waiting folder${waiting > 1 ? 's were' : ' was'} not started.` : ''));
     }
     UP.ctl = null; try { await lock?.release(); } catch { }
     UP.refresh?.();
+    if (UP.queue.length) { const [nextPlan, nextTones] = UP.queue.shift(); await new Promise(r => setTimeout(r, 1500)); return runUpload(nextPlan, nextTones); }
   }
 
   async function drawLibrary() {
@@ -382,7 +384,8 @@ export async function render(root) {
     const anyCloud = recs.some(r => r.cloud);
     library.replaceChildren(); append(library, [
       h('div.row.between', h('h2', '🎧 My sessions'), h('div.row',
-        UP.ctl ? h('button.btn', { onclick: () => UP.ctl?.abort() }, '■ Stop upload') : h('button.btn', { title: 'Upload a whole folder once and get it on every device', onclick: uploadBox }, '☁ Upload a folder'),
+        UP.ctl ? h('button.btn', { onclick: () => UP.ctl?.abort() }, UP.queue.length ? `■ Stop upload (+${UP.queue.length} waiting)` : '■ Stop upload') : null,
+        h('button.btn', { title: UP.ctl ? 'Pick another folder: it uploads after this one' : 'Upload a whole folder once and get it on every device. Pick the top folder to include every folder inside it.', onclick: uploadBox }, UP.ctl ? '☁ + Another folder' : '☁ Upload a folder'),
         h('button.btn.primary', { onclick: () => pickFiles(true, fs => addFiles(fs, null, say).then(drawLibrary)) }, '+ Add files'))),
       hasTones ? h('div', { style: { margin: '6px 0 10px' } }, chips([['main', '🗣 With voice'], ['tones', '〰 Tones only']], () => cfg.version, v => { cfg.version = v; drawLibrary(); })) : null,
       recs.length ? rows : h('p.small', 'Add your own session recordings (MP3, M4A or WAV). On a computer, “Upload a folder” puts a whole folder in your private sync repository once, and every device can then download from it. They are grouped by album, remember where you stopped, and count when you finish one.'),
